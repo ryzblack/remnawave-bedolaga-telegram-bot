@@ -2139,5 +2139,14 @@
   "LAVA_RECURRING_NOTIFY_CANCELLED": "ℹ️ تمدید خودکار Lava لغو شد.",
   "LAVA_RECURRING_NOTIFY_CONFIRMED": "✅ اشتراک با کسر خودکار Lava تمدید شد.",
   "LAVA_RECURRING_NOTIFY_FAILED": "⚠️ کسر وجه تمدید خودکار Lava ناموفق بود.",
-  "LAVA_RECURRING_PAY_BUTTON": "💳 پرداخت"
+  "LAVA_RECURRING_PAY_BUTTON": "💳 پرداخت",
+  "COMMAND_START_DESCRIPTION": "منوی اصلی",
+  "COMMAND_SUBSCRIPTION_DESCRIPTION": "اشتراک من",
+  "COMMAND_REFERRAL_DESCRIPTION": "برنامه معرفی دوستان",
+  "COMMAND_BALANCE_DESCRIPTION": "موجودی",
+  "COMMAND_BUY_DESCRIPTION": "تعرفه‌ها",
+  "COMMAND_SUPPORT_DESCRIPTION": "پشتیبانی",
+  "COMMAND_INFO_DESCRIPTION": "اطلاعات و اسناد",
+  "COMMAND_NO_SUBSCRIPTION_STUB": "هنوز اشتراک فعالی ندارید. برای خرید، یک دوره انتخاب کنید.",
+  "COMMAND_GO_TO_TARIFFS": "🛒 انتخاب دوره"
 }

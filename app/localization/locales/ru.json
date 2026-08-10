@@ -2139,5 +2139,14 @@
   "LAVA_RECURRING_NOTIFY_CANCELLED": "ℹ️ Автопродление Lava отменено.",
   "LAVA_RECURRING_NOTIFY_CONFIRMED": "✅ Подписка продлена автосписанием Lava.",
   "LAVA_RECURRING_NOTIFY_FAILED": "⚠️ Не удалось списать оплату по автопродлению Lava.",
-  "LAVA_RECURRING_PAY_BUTTON": "💳 Оплатить"
+  "LAVA_RECURRING_PAY_BUTTON": "💳 Оплатить",
+  "COMMAND_START_DESCRIPTION": "Главное меню",
+  "COMMAND_SUBSCRIPTION_DESCRIPTION": "Моя подписка",
+  "COMMAND_REFERRAL_DESCRIPTION": "Реферальная программа",
+  "COMMAND_BALANCE_DESCRIPTION": "Баланс",
+  "COMMAND_BUY_DESCRIPTION": "Тарифы",
+  "COMMAND_SUPPORT_DESCRIPTION": "Поддержка",
+  "COMMAND_INFO_DESCRIPTION": "Инфо и документы",
+  "COMMAND_NO_SUBSCRIPTION_STUB": "У вас пока нет активной подписки. Выберите период, чтобы оформить.",
+  "COMMAND_GO_TO_TARIFFS": "🛒 Выбрать период"
 }

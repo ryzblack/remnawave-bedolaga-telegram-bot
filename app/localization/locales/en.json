@@ -2139,5 +2139,14 @@
   "LAVA_RECURRING_NOTIFY_CANCELLED": "ℹ️ Lava auto-renewal has been cancelled.",
   "LAVA_RECURRING_NOTIFY_CONFIRMED": "✅ Subscription renewed by Lava auto-payment.",
   "LAVA_RECURRING_NOTIFY_FAILED": "⚠️ Lava auto-renewal payment failed.",
-  "LAVA_RECURRING_PAY_BUTTON": "💳 Pay"
+  "LAVA_RECURRING_PAY_BUTTON": "💳 Pay",
+  "COMMAND_START_DESCRIPTION": "Main menu",
+  "COMMAND_SUBSCRIPTION_DESCRIPTION": "My subscription",
+  "COMMAND_REFERRAL_DESCRIPTION": "Referral program",
+  "COMMAND_BALANCE_DESCRIPTION": "Balance",
+  "COMMAND_BUY_DESCRIPTION": "Plans",
+  "COMMAND_SUPPORT_DESCRIPTION": "Support",
+  "COMMAND_INFO_DESCRIPTION": "Info and documents",
+  "COMMAND_NO_SUBSCRIPTION_STUB": "You don't have an active subscription yet. Pick a period to get one.",
+  "COMMAND_GO_TO_TARIFFS": "🛒 Choose a period"
 }

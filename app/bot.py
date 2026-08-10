@@ -4,6 +4,7 @@ from aiogram import Bot, Dispatcher, types
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.fsm.storage.redis import RedisStorage
 
+from app.bot_commands import register_command_handlers, sync_bot_commands
 from app.config import settings
 from app.handlers import (
     balance,
@@ -126,7 +127,7 @@ async def setup_bot() -> tuple[Bot, Dispatcher]:
 
     try:
         redis_client = redis.from_url(settings.REDIS_URL)
-        await redis_client.ping()
+        await redis_client.ping()  # pyright: ignore[reportGeneralTypeIssues] — redis.asyncio всегда возвращает awaitable
         storage = RedisStorage(redis_client)
         logger.info('Подключено к Redis для FSM storage')
     except Exception as e:
@@ -180,6 +181,7 @@ async def setup_bot() -> tuple[Bot, Dispatcher]:
     dp.message.middleware(SubscriptionStatusMiddleware())
     dp.callback_query.middleware(SubscriptionStatusMiddleware())
     dp.pre_checkout_query.middleware(SubscriptionStatusMiddleware())
+    register_command_handlers(dp)
     start.register_handlers(dp)
     menu.register_handlers(dp)
     subscription.register_handlers(dp)
@@ -302,6 +304,8 @@ async def setup_bot() -> tuple[Bot, Dispatcher]:
     except Exception as e:
         logger.error('Ошибка запуска RemnaWave retry queue', error=e)
 
+    await sync_bot_commands(bot)
+
     logger.info('Бот успешно настроен')
 
     return bot, dp
@@ -323,7 +327,7 @@ async def shutdown_bot():
         logger.error('Ошибка остановки мониторинга', error=e)
 
     try:
-        await cache.close()
+        await cache.disconnect()
         logger.info('Соединения с кешем закрыты')
     except Exception as e:
         logger.error('Ошибка закрытия кеша', error=e)

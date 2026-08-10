@@ -1,5 +1,8 @@
 """Tests for Apple In-App Purchase library-backed integration."""
 
+# Intentional duck-typed FakeRedis/FakeDB/SimpleNamespace test doubles.
+# pyright: reportArgumentType=false, reportOptionalMemberAccess=false
+
 from __future__ import annotations
 
 import json
@@ -75,29 +78,29 @@ class TestAppleDependency:
 class TestSettings:
     def test_enabled_with_required_params(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         _enable_apple_iap(monkeypatch, tmp_path)
-        assert settings.is_apple_iap_enabled() is True
+        assert settings.is_apple_iap_enabled()
 
     def test_production_requires_app_apple_id(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         _enable_apple_iap(monkeypatch, tmp_path)
         monkeypatch.setattr(settings, 'APPLE_IAP_ENVIRONMENT', 'Production', raising=False)
         monkeypatch.setattr(settings, 'APPLE_IAP_APP_APPLE_ID', None, raising=False)
-        assert settings.is_apple_iap_enabled() is False
+        assert not settings.is_apple_iap_enabled()
 
     def test_missing_root_cert_disables(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         _enable_apple_iap(monkeypatch, tmp_path)
         monkeypatch.setattr(settings, 'APPLE_IAP_ROOT_CERTS_PATHS', '', raising=False)
-        assert settings.is_apple_iap_enabled() is False
+        assert not settings.is_apple_iap_enabled()
 
     def test_blank_key_metadata_disables(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         _enable_apple_iap(monkeypatch, tmp_path)
         monkeypatch.setattr(settings, 'APPLE_IAP_KEY_ID', ' ', raising=False)
-        assert settings.is_apple_iap_enabled() is False
+        assert not settings.is_apple_iap_enabled()
 
     def test_blank_private_key_disables(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         _enable_apple_iap(monkeypatch, tmp_path)
         monkeypatch.setattr(settings, 'APPLE_IAP_PRIVATE_KEY', '', raising=False)
         monkeypatch.setattr(settings, 'APPLE_IAP_PRIVATE_KEY_PATH', '', raising=False)
-        assert settings.is_apple_iap_enabled() is False
+        assert not settings.is_apple_iap_enabled()
 
     def test_private_key_file_read_error_is_logged(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         missing_key_path = tmp_path / 'missing-auth-key.p8'
@@ -111,7 +114,7 @@ class TestSettings:
         error_log.assert_called_once()
         assert error_log.call_args.args[0] == 'Failed to load Apple IAP private key file'
         assert error_log.call_args.kwargs['path'] == str(missing_key_path)
-        assert error_log.call_args.kwargs['exc_info'] is True
+        assert error_log.call_args.kwargs['exc_info']
 
     def test_product_mapping_normalizes_positive_ints(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(
@@ -284,7 +287,7 @@ class TestCabinetAppleIAPRoutes:
 
         monkeypatch.setattr(settings, 'APPLE_IAP_PURCHASE_FAILURE_LIMIT_PER_HOUR', 3, raising=False)
 
-        assert await apple_iap_routes._check_purchase_rate_limit(FakeRedis(), user_id=1, ip_address=None) is False
+        assert not (await apple_iap_routes._check_purchase_rate_limit(FakeRedis(), user_id=1, ip_address=None))
 
     @pytest.mark.anyio('asyncio')
     async def test_purchase_rate_limit_blocks_invalid_redis_counter_by_default(
@@ -302,7 +305,7 @@ class TestCabinetAppleIAPRoutes:
 
         monkeypatch.setattr(settings, 'APPLE_IAP_RATE_LIMIT_FAIL_OPEN', False, raising=False)
 
-        assert await apple_iap_routes._check_purchase_rate_limit(FakeRedis(), user_id=1, ip_address=None) is False
+        assert not (await apple_iap_routes._check_purchase_rate_limit(FakeRedis(), user_id=1, ip_address=None))
 
     @pytest.mark.anyio('asyncio')
     async def test_purchase_rate_limit_can_fail_open_by_setting(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -315,7 +318,7 @@ class TestCabinetAppleIAPRoutes:
 
         monkeypatch.setattr(settings, 'APPLE_IAP_RATE_LIMIT_FAIL_OPEN', True, raising=False)
 
-        assert await apple_iap_routes._check_purchase_rate_limit(FakeRedis(), user_id=1, ip_address=None) is True
+        assert await apple_iap_routes._check_purchase_rate_limit(FakeRedis(), user_id=1, ip_address=None)
 
     @pytest.mark.anyio('asyncio')
     async def test_purchase_rate_limit_sets_ttl_atomically_for_new_counter(
@@ -343,7 +346,7 @@ class TestCabinetAppleIAPRoutes:
         client = FakeRedis()
         monkeypatch.setattr(settings, 'APPLE_IAP_PURCHASE_RATE_LIMIT_PER_MINUTE', 10, raising=False)
 
-        assert await apple_iap_routes._check_purchase_rate_limit(client, user_id=1, ip_address=None) is True
+        assert await apple_iap_routes._check_purchase_rate_limit(client, user_id=1, ip_address=None)
         assert client.commands == [('set', 'apple_iap:purchase:user:1', 1, 60, True)]
 
     @pytest.mark.anyio('asyncio')
@@ -373,7 +376,7 @@ class TestCabinetAppleIAPRoutes:
         client = FakeRedis()
         monkeypatch.setattr(settings, 'APPLE_IAP_PURCHASE_RATE_LIMIT_PER_MINUTE', 10, raising=False)
 
-        assert await apple_iap_routes._check_purchase_rate_limit(client, user_id=1, ip_address=None) is True
+        assert await apple_iap_routes._check_purchase_rate_limit(client, user_id=1, ip_address=None)
         assert client.commands == [
             ('set', 'apple_iap:purchase:user:1', 1, 60, True),
             ('incr', 'apple_iap:purchase:user:1'),
@@ -407,7 +410,7 @@ class TestCabinetAppleIAPRoutes:
             assert len(clients) == 1
             assert getattr(app.state, apple_iap_routes.APPLE_IAP_REDIS_STATE_KEY) is clients[0]
 
-        assert clients[0].closed is True
+        assert clients[0].closed
         assert getattr(app.state, apple_iap_routes.APPLE_IAP_REDIS_STATE_KEY) is None
 
     @pytest.mark.anyio('asyncio')
@@ -478,7 +481,7 @@ class TestFulfillmentService:
             },
         )
 
-        assert result.success is False
+        assert not result.success
         assert result.reason == 'environment_mismatch'
         abuse_event.assert_awaited_once()
 
@@ -510,7 +513,7 @@ class TestFulfillmentService:
             },
         )
 
-        assert result.success is True
+        assert result.success
         assert result.reason == 'sandbox_recorded'
         record_sandbox.assert_awaited_once()
 
@@ -537,7 +540,7 @@ class TestFulfillmentService:
             transaction_id='2000000123456789',
         )
 
-        assert result.success is False
+        assert not result.success
         apple_service.verify_transaction.assert_awaited_once_with(
             '2000000123456789',
             'Production',
@@ -584,7 +587,7 @@ class TestFulfillmentService:
             },
         )
 
-        assert result.success is True
+        assert result.success
         assert result.reason == 'already_processed'
         assert result.apple_transaction is existing
         create_transaction.assert_not_awaited()
@@ -655,7 +658,7 @@ class TestFulfillmentService:
             },
         )
 
-        assert result.success is True
+        assert result.success
         assert result.reason == 'credited'
         assert order == ['lock_user', 'create_apple_transaction', 'create_transaction']
         assert user.balance_kopeks == 11_000
@@ -770,7 +773,7 @@ class TestNotificationService:
             b'{"signedPayload":"signed.payload"}',
         )
 
-        assert ok is False
+        assert not ok
         assert reason == 'signed_transaction_verification_failed'
         mark_processed.assert_awaited_once()
         assert mark_processed.await_args.kwargs['status'] == 'failed'
@@ -834,7 +837,7 @@ class TestNotificationService:
             b'{"signedPayload":"signed.payload"}',
         )
 
-        assert ok is True
+        assert ok
         assert reason == 'refund_environment_mismatch'
         create_abuse_event.assert_awaited_once()
         lock_user.assert_not_awaited()
@@ -869,7 +872,7 @@ class TestNotificationService:
             b'{"signedPayload":"signed.payload"}',
         )
 
-        assert ok is True
+        assert ok
         assert reason == 'duplicate'
 
     @pytest.mark.anyio('asyncio')
@@ -909,7 +912,7 @@ class TestNotificationService:
             b'{"signedPayload":"signed.payload"}',
         )
 
-        assert ok is True
+        assert ok
         assert reason == 'payload_replay'
         create_notification.assert_not_awaited()
 
@@ -1030,7 +1033,7 @@ class TestNotificationService:
         assert apple_txn.status == 'credited'
         assert apple_txn.refunded_at is None
         add_balance.assert_awaited_once()
-        assert add_balance.await_args.kwargs['commit'] is False
+        assert not add_balance.await_args.kwargs['commit']
         db = add_balance.await_args.kwargs['db']
         db.flush.assert_awaited_once()
 

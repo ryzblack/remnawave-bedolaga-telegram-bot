@@ -18,6 +18,7 @@ from app.config import settings
 from app.database.crud.system_setting import upsert_system_setting
 from app.database.models import SystemSetting
 from app.localization.texts import get_texts
+from app.utils.miniapp_buttons import _resolve_style, strip_leading_emoji
 
 from .constants import (
     AVAILABLE_CALLBACKS,
@@ -226,11 +227,13 @@ class MenuLayoutService:
             result = await db.execute(select(SystemSetting).where(SystemSetting.key == MENU_LAYOUT_CONFIG_KEY))
             setting = result.scalar_one_or_none()
 
-            if setting and setting.value:
+            raw_value = getattr(setting, 'value', None)
+            if isinstance(raw_value, str) and raw_value:
                 try:
-                    cls._cache = json.loads(setting.value)
-                    cls._cache_updated_at = setting.updated_at
-                except json.JSONDecodeError:
+                    cls._cache = json.loads(raw_value)
+                    updated_at = getattr(setting, 'updated_at', None)
+                    cls._cache_updated_at = updated_at if isinstance(updated_at, datetime) else None
+                except ValueError:
                     logger.warning('Invalid menu layout config JSON, using default')
                     cls._cache = cls.get_default_config()
                     cls._cache_updated_at = None
@@ -238,7 +241,7 @@ class MenuLayoutService:
                 cls._cache = cls.get_default_config()
                 cls._cache_updated_at = None
 
-            return cls._cache
+            return cls._cache or cls.get_default_config()
 
     @classmethod
     async def get_config_updated_at(cls, db: AsyncSession) -> datetime | None:
@@ -354,6 +357,8 @@ class MenuLayoutService:
             button['webapp_url'] = updates['webapp_url']
         if 'icon_custom_emoji_id' in updates:
             button['icon_custom_emoji_id'] = updates['icon_custom_emoji_id']
+        if 'style' in updates:
+            button['style'] = updates['style']
 
         buttons[actual_button_id] = button
         config['buttons'] = buttons
@@ -711,18 +716,17 @@ class MenuLayoutService:
         if not conditions:
             return True
 
-        # has_active_subscription
-        if conditions.get('has_active_subscription') is True:
-            if not context.has_active_subscription:
-                return False
+        # Boolean-условия сравниваются с контекстом, поэтому поддерживают и True, и False.
+        required_subscription = conditions.get('has_active_subscription')
+        if required_subscription is not None and context.has_active_subscription != required_subscription:
+            return False
 
-        # subscription_is_active
-        if conditions.get('subscription_is_active') is True:
-            if not context.subscription_is_active:
-                return False
+        required_active = conditions.get('subscription_is_active')
+        if required_active is not None and context.subscription_is_active != required_active:
+            return False
 
         # has_traffic_limit - подписка с лимитом трафика
-        if conditions.get('has_traffic_limit') is True:
+        if conditions.get('has_traffic_limit'):
             if not context.subscription:
                 return False
             traffic_limit = getattr(context.subscription, 'traffic_limit_gb', 0)
@@ -731,7 +735,7 @@ class MenuLayoutService:
                 return False
 
         # traffic_topup_enabled - функция докупки трафика включена
-        if conditions.get('traffic_topup_enabled') is True:
+        if conditions.get('traffic_topup_enabled'):
             if not settings.is_traffic_topup_enabled():
                 return False
             # В режиме тарифов докупка трафика недоступна
@@ -739,29 +743,29 @@ class MenuLayoutService:
                 return False
 
         # is_admin
-        if conditions.get('is_admin') is True:
+        if conditions.get('is_admin'):
             if not context.is_admin:
                 return False
 
         # is_moderator
-        if conditions.get('is_moderator') is True:
+        if conditions.get('is_moderator'):
             if context.is_admin:  # Админ не показывает кнопку модератора
                 return False
             if not context.is_moderator:
                 return False
 
         # referral_enabled
-        if conditions.get('referral_enabled') is True:
+        if conditions.get('referral_enabled'):
             if not settings.is_referral_program_enabled():
                 return False
 
         # contests_visible
-        if conditions.get('contests_visible') is True:
+        if conditions.get('contests_visible'):
             if not settings.CONTESTS_BUTTON_VISIBLE:
                 return False
 
         # support_enabled
-        if conditions.get('support_enabled') is True:
+        if conditions.get('support_enabled'):
             try:
                 from app.services.support_settings_service import SupportSettingsService
 
@@ -772,22 +776,22 @@ class MenuLayoutService:
                     return False
 
         # language_selection_enabled
-        if conditions.get('language_selection_enabled') is True:
+        if conditions.get('language_selection_enabled'):
             if not settings.is_language_selection_enabled():
                 return False
 
         # happ_enabled
-        if conditions.get('happ_enabled') is True:
+        if conditions.get('happ_enabled'):
             if not settings.is_happ_download_button_enabled():
                 return False
 
         # simple_subscription_enabled
-        if conditions.get('simple_subscription_enabled') is True:
+        if conditions.get('simple_subscription_enabled'):
             if not settings.SIMPLE_SUBSCRIPTION_ENABLED:
                 return False
 
         # show_trial
-        if conditions.get('show_trial') is True:
+        if conditions.get('show_trial'):
             if context.has_had_paid_subscription or context.has_active_subscription:
                 return False
             # Триал отключён глобально (нулевая длительность или для всех типов)
@@ -795,12 +799,12 @@ class MenuLayoutService:
                 return False
 
         # show_buy
-        if conditions.get('show_buy') is True:
+        if conditions.get('show_buy'):
             if context.has_active_subscription and context.subscription_is_active:
                 return False
 
         # has_saved_cart
-        if conditions.get('has_saved_cart') is True:
+        if conditions.get('has_saved_cart'):
             if not context.has_saved_cart and not context.show_resume_checkout:
                 return False
 
@@ -837,7 +841,7 @@ class MenuLayoutService:
                 return False
 
         # has_referrals
-        if conditions.get('has_referrals') is True:
+        if conditions.get('has_referrals'):
             if context.referral_count <= 0:
                 return False
 
@@ -866,7 +870,7 @@ class MenuLayoutService:
                 return False
 
         # is_trial_user
-        if conditions.get('is_trial_user') is True:
+        if conditions.get('is_trial_user'):
             if not context.subscription:
                 return False
             is_trial = getattr(context.subscription, 'is_trial', False)
@@ -874,7 +878,7 @@ class MenuLayoutService:
                 return False
 
         # has_autopay
-        if conditions.get('has_autopay') is True:
+        if conditions.get('has_autopay'):
             if not context.has_autopay:
                 return False
 
@@ -1012,6 +1016,8 @@ class MenuLayoutService:
         webapp_url = button_config.get('webapp_url')
         icon = button_config.get('icon', '')
         custom_emoji_id = button_config.get('icon_custom_emoji_id') or None
+        style = _resolve_style(button_config.get('style'))
+        button_kwargs = {'icon_custom_emoji_id': custom_emoji_id, 'style': style}
 
         # Логирование для отладки кнопки connect
         is_connect_button = (
@@ -1041,6 +1047,8 @@ class MenuLayoutService:
         # слева, и юникод-icon вызвал бы дубль (две иконки), поэтому пропускаем.
         if icon and not custom_emoji_id and not text.startswith(icon):
             text = f'{icon} {text}'
+        if custom_emoji_id:
+            text = strip_leading_emoji(text)
 
         # Форматируем динамический текст
         if button_config.get('dynamic_text'):
@@ -1048,16 +1056,16 @@ class MenuLayoutService:
 
         # Строим кнопку в зависимости от типа
         if button_type == 'url':
-            return InlineKeyboardButton(text=text, url=action, icon_custom_emoji_id=custom_emoji_id)
+            return InlineKeyboardButton(text=text, url=action, **button_kwargs)
         if button_type == 'mini_app':
             return InlineKeyboardButton(
                 text=text,
                 web_app=types.WebAppInfo(url=action),
-                icon_custom_emoji_id=custom_emoji_id,
+                **button_kwargs,
             )
         if button_type == 'callback':
             # Кастомная кнопка с callback_data
-            return InlineKeyboardButton(text=text, callback_data=action, icon_custom_emoji_id=custom_emoji_id)
+            return InlineKeyboardButton(text=text, callback_data=action, **button_kwargs)
         # builtin - проверяем open_mode
         if open_mode == 'direct':
             # Прямое открытие Mini App через WebAppInfo
@@ -1086,7 +1094,7 @@ class MenuLayoutService:
                 return InlineKeyboardButton(
                     text=text,
                     web_app=types.WebAppInfo(url=url),
-                    icon_custom_emoji_id=custom_emoji_id,
+                    **button_kwargs,
                 )
             logger.warning(
                 '🔗 Кнопка connect: open_mode=direct, но URL не найден. webapp_url=, action=, subscription_url',
@@ -1095,10 +1103,10 @@ class MenuLayoutService:
                 value='есть' if context.subscription else 'нет',
             )
             # Fallback на callback_data
-            return InlineKeyboardButton(text=text, callback_data=action, icon_custom_emoji_id=custom_emoji_id)
+            return InlineKeyboardButton(text=text, callback_data=action, **button_kwargs)
         # Стандартный callback_data
         logger.debug('Кнопка connect: open_mode=, используем callback_data', open_mode=open_mode, action=action)
-        return InlineKeyboardButton(text=text, callback_data=action, icon_custom_emoji_id=custom_emoji_id)
+        return InlineKeyboardButton(text=text, callback_data=action, **button_kwargs)
 
     # --- Построение клавиатуры ---
 

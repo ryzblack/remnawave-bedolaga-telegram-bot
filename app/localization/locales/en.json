@@ -2148,5 +2148,6 @@
   "COMMAND_SUPPORT_DESCRIPTION": "Support",
   "COMMAND_INFO_DESCRIPTION": "Info and documents",
   "COMMAND_NO_SUBSCRIPTION_STUB": "You don't have an active subscription yet. Pick a period to get one.",
-  "COMMAND_GO_TO_TARIFFS": "🛒 Choose a period"
+  "COMMAND_GO_TO_TARIFFS": "🛒 Choose a period",
+  "MENU_MAIN_GREETING": "Welcome to the official cloud service of the terrible interfaces channel @uifail.\nUse Telegram, YouTube, ChatGPT, Pornhub, and other services that should not be named in vain.\nNo speed limits, proper support, stable service, and you can do anything!"
 }

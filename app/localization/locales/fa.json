@@ -2148,5 +2148,6 @@
   "COMMAND_SUPPORT_DESCRIPTION": "پشتیبانی",
   "COMMAND_INFO_DESCRIPTION": "اطلاعات و اسناد",
   "COMMAND_NO_SUBSCRIPTION_STUB": "هنوز اشتراک فعالی ندارید. برای خرید، یک دوره انتخاب کنید.",
-  "COMMAND_GO_TO_TARIFFS": "🛒 انتخاب دوره"
+  "COMMAND_GO_TO_TARIFFS": "🛒 انتخاب دوره",
+  "MENU_MAIN_GREETING": "به سرویس ابری رسمی کانال رابط‌های کاربری افتضاح @uifail خوش آمدید.\nبا این سرویس می‌توانید از تلگرام، یوتیوب، ChatGPT، Pornhub و سایر سرویس‌ها استفاده کنید.\nبدون محدودیت سرعت، پشتیبانی مناسب، سرویس پایدار و آزادی کامل!"
 }

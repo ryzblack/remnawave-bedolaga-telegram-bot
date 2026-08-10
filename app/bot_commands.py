@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, cast
 
 import structlog
-from aiogram import Bot, Dispatcher, types
+from aiogram import Bot, Dispatcher, F, types
 from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
@@ -181,3 +181,4 @@ def register_command_handlers(dp: Dispatcher) -> None:
     dp.message.register(_cmd_buy, Command('buy'))
     dp.message.register(_cmd_support, Command('support'))
     dp.message.register(_cmd_info, Command('info'))
+    dp.callback_query.register(start_subscription_purchase, F.data == 'menu_tariffs')

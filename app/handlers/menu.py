@@ -1,3 +1,8 @@
+# SQLAlchemy legacy models expose Column[...] to Pyright although instances hold runtime values.
+# pyright: reportArgumentType=false, reportGeneralTypeIssues=false, reportReturnType=false
+# pyright: reportAttributeAccessIssue=false, reportOptionalMemberAccess=false
+# pyright: reportPossiblyUnboundVariable=false, reportUndefinedVariable=false
+
 import html
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -14,9 +19,9 @@ from app.database.crud.promo_group import (
     get_auto_assign_promo_groups,
     has_auto_assign_promo_groups,
 )
+from app.database.crud.system_setting import get_setting_value
 from app.database.crud.transaction import get_user_total_spent_kopeks
 from app.database.crud.user import update_user
-from app.database.crud.user_message import get_random_active_message
 from app.database.models import InfoPage, PromoGroup, User
 from app.handlers.subscription.traffic import add_traffic, handle_add_traffic
 from app.keyboards.inline import (
@@ -38,10 +43,6 @@ from app.services.user_cart_service import user_cart_service
 from app.utils.display_mode import is_visible_in_bot
 from app.utils.photo_message import edit_or_answer_photo
 from app.utils.pricing_utils import format_period_description
-from app.utils.promo_offer import (
-    build_promo_offer_hint,
-    build_test_access_hint,
-)
 from app.utils.rich_menu import try_edit_rich_main_menu
 from app.utils.telegram_html import html_to_telegram, info_page_faq_to_telegram, split_telegram_text
 from app.utils.timezone import format_local_datetime
@@ -1425,89 +1426,11 @@ async def _get_multi_tariff_status(user, texts, db: AsyncSession) -> tuple[str, 
 
 
 async def get_main_menu_text(user, texts, db: AsyncSession):
-    from app.config import settings
-
-    # Multi-tariff: show summary of all subscriptions
-    if settings.is_multi_tariff_enabled():
-        subscriptions_status, tariff_info_block = await _get_multi_tariff_status(user, texts, db)
-
-        base_text = texts.MAIN_MENU.format(
-            user_name=html.escape(user.full_name or ''),
-            subscription_status=subscriptions_status,
-        )
-
-        if tariff_info_block:
-            action_prompt_text = texts.t('MAIN_MENU_ACTION_PROMPT', 'Выберите действие:')
-            if action_prompt_text in base_text:
-                base_text = base_text.replace(action_prompt_text, f'{tariff_info_block}\n\n{action_prompt_text}')
-    else:
-        # Single-tariff mode: legacy behavior
-        tariff = None
-        is_daily_tariff = False
-        tariff_info_block = ''
-
-        subscription = getattr(user, 'subscription', None)
-        if settings.is_tariffs_mode() and subscription and subscription.tariff_id:
-            try:
-                from app.database.crud.tariff import get_tariff_by_id
-
-                tariff = await get_tariff_by_id(db, subscription.tariff_id)
-                if tariff:
-                    is_daily_tariff = getattr(tariff, 'is_daily', False)
-                    tariff_info_block = f'\n📦 Тариф: {html.escape(tariff.name)}'
-            except Exception as e:
-                logger.debug('Не удалось загрузить тариф для главного меню', error=e)
-
-        base_text = texts.MAIN_MENU.format(
-            user_name=html.escape(user.full_name or ''),
-            subscription_status=_get_subscription_status(user, texts, is_daily_tariff),
-        )
-
-        if tariff_info_block:
-            action_prompt_text = texts.t('MAIN_MENU_ACTION_PROMPT', 'Выберите действие:')
-            if action_prompt_text in base_text:
-                base_text = base_text.replace(action_prompt_text, f'{tariff_info_block}\n\n{action_prompt_text}')
-
-    action_prompt = texts.t('MAIN_MENU_ACTION_PROMPT', 'Выберите действие:')
-
-    info_sections: list[str] = []
-
-    try:
-        promo_hint = await build_promo_offer_hint(db, user, texts)
-        if promo_hint:
-            info_sections.append(promo_hint.strip())
-    except Exception as hint_error:
-        logger.debug(
-            'Не удалось построить подсказку промо-предложения для пользователя',
-            getattr=getattr(user, 'id', None),
-            hint_error=hint_error,
-        )
-
-    try:
-        test_access_hint = await build_test_access_hint(db, user, texts)
-        if test_access_hint:
-            info_sections.append(test_access_hint.strip())
-    except Exception as test_error:
-        logger.debug(
-            'Не удалось построить подсказку тестового доступа для пользователя',
-            getattr=getattr(user, 'id', None),
-            test_error=test_error,
-        )
-
-    if info_sections:
-        extra_block = '\n\n'.join(section for section in info_sections if section)
-        if extra_block:
-            base_text = _insert_random_message(base_text, extra_block, action_prompt)
-
-    try:
-        random_message = await get_random_active_message(db)
-        if random_message:
-            return _insert_random_message(base_text, random_message, action_prompt)
-
-    except Exception as e:
-        logger.error('Ошибка получения случайного сообщения', error=e)
-
-    return base_text
+    """Главное приветствие: live DB override или locale default (слайс B)."""
+    configured = await get_setting_value(db, 'MAIN_MENU_GREETING')
+    if configured and configured.strip():
+        return configured.strip()
+    return texts.t('MENU_MAIN_GREETING')
 
 
 async def handle_activate_button(callback: types.CallbackQuery, db_user: User, db: AsyncSession):

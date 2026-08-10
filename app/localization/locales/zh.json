@@ -2148,5 +2148,6 @@
   "COMMAND_SUPPORT_DESCRIPTION": "支持",
   "COMMAND_INFO_DESCRIPTION": "信息与文档",
   "COMMAND_NO_SUBSCRIPTION_STUB": "您还没有有效的订阅。请选择套餐期限。",
-  "COMMAND_GO_TO_TARIFFS": "🛒 选择期限"
+  "COMMAND_GO_TO_TARIFFS": "🛒 选择期限",
+  "MENU_MAIN_GREETING": "欢迎使用糟糕界面频道 @uifail 的官方云服务。\n您可以使用 Telegram、YouTube、ChatGPT、Pornhub 以及其他不宜随意提及的服务。\n不限速、正常支持、服务稳定，您可以自由使用！"
 }

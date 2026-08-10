@@ -80,9 +80,11 @@ from app.middlewares.throttling import ThrottlingMiddleware
 from app.services.maintenance_service import maintenance_service
 from app.utils.cache import cache
 from app.utils.message_patch import patch_message_methods
+from app.utils.telegram_button_fallback import patch_button_fallback
 
 
 patch_message_methods()
+patch_button_fallback()
 
 logger = structlog.get_logger(__name__)
 

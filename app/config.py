@@ -1,3 +1,6 @@
+# Pydantic settings fields are supplied from env; compatibility attrs are dynamic.
+# pyright: reportCallIssue=false, reportGeneralTypeIssues=false, reportAttributeAccessIssue=false
+
 import html
 import os
 import re
@@ -428,7 +431,7 @@ class Settings(BaseSettings):
     SIMPLE_SUBSCRIPTION_SQUAD_UUID: str | None = None
 
     # Настройки конструктора меню (API)
-    MENU_LAYOUT_ENABLED: bool = False  # Включить управление меню через API
+    MENU_LAYOUT_ENABLED: bool = True  # menu_layout — источник истины для главного меню
 
     # Настройки мониторинга трафика
     TRAFFIC_MONITORING_ENABLED: bool = False  # Глобальный переключатель (для обратной совместимости)
@@ -1037,11 +1040,17 @@ class Settings(BaseSettings):
     ETOPLATEZHI_CARD_ENABLED: bool = False
     ETOPLATEZHI_CARD_DISPLAY_NAME: str = 'Карта (Etoplatezhi)'
 
+    MAIN_MENU_GREETING: str = (
+        'Добро пожаловать в официальный облачный сервис канала о всратых интерфейсах @uifail.\n'
+        'С этим сервисом вы сможете пользоваться телеграмом, ютубом, чатжпт, порнхабом, и остальными сервисами, '
+        'которые нельзя упоминать всуе.\n'
+        'У нас без лимитов скорости, норм поддержка, стабильный сервис и вообще вам можно всё!'
+    )
     MAIN_MENU_MODE: str = 'default'  # 'default' | 'cabinet'
     # Rich-меню (Bot API 10.1): заголовки, таблица подписок, details-блоки, tg-time.
     # Требует telegram-bot-api с Bot API 10.1+; при недоступности бот сам откатывается
     # на классический рендер до рестарта. В rich-режиме главное меню идёт без логотипа.
-    MAIN_MENU_RICH_ENABLED: bool = True
+    MAIN_MENU_RICH_ENABLED: bool = False
     # Эффект сообщения при отправке rich-меню (только личные чаты). Известные id:
     # 🎉 5046509860389126442, ❤️ 5044134455711629726, 🔥 5104841245755180586,
     # 👍 5107584321108051014, 👎 5104858069142078462, 💩 5046589136895476101.
@@ -2014,7 +2023,7 @@ class Settings(BaseSettings):
                 return defaults
             candidates = [chunk.strip() for chunk in langs.split(',')]
         elif isinstance(langs, (list, tuple, set)):
-            candidates = [str(item).strip() for item in langs]
+            candidates = [str(item).strip() for item in langs]  # pyright: ignore[reportGeneralTypeIssues]
         else:
             return defaults
 
@@ -3849,7 +3858,7 @@ class Settings(BaseSettings):
         return value
 
 
-settings = Settings()
+settings = Settings()  # pyright: ignore[reportCallIssue]
 ENV_OVERRIDE_KEYS = set(settings.model_fields_set)
 
 _PERIOD_PRICE_FIELDS: dict[int, str] = {
@@ -3942,5 +3951,5 @@ def refresh_traffic_prices():
 
 refresh_traffic_prices()
 
-settings._original_database_url = settings.DATABASE_URL
+settings._original_database_url = settings.DATABASE_URL  # pyright: ignore[reportAttributeAccessIssue]
 settings.DATABASE_URL = settings.get_database_url()

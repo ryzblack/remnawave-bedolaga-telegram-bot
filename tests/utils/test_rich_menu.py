@@ -116,8 +116,8 @@ class HostileTexts(DummyTexts):
         return default
 
 
-def test_rich_flag_default_is_enabled():
-    assert Settings.model_fields['MAIN_MENU_RICH_ENABLED'].default is True
+def test_rich_flag_default_is_disabled_for_uifail_greeting():
+    assert not Settings.model_fields['MAIN_MENU_RICH_ENABLED'].default
 
 
 async def test_builder_keeps_premium_emoji_from_operator_texts(monkeypatch):
@@ -219,7 +219,11 @@ async def test_builder_single_subscription_structure(monkeypatch):
     assert '<blockquote>' in html_out
     assert '<footer>' in html_out
     # Дата окончания — через tg-time с relative-форматом и unix конца подписки
-    assert f'unix="{int(subscription.end_date.timestamp())}"' in html_out
+    try:
+        end_timestamp = int(subscription.end_date.timestamp())
+    except (OSError, OverflowError, ValueError) as error:
+        pytest.fail(f'Не удалось преобразовать тестовую дату: {error}')
+    assert f'unix="{end_timestamp}"' in html_out
     assert 'format="r"' in html_out
     # Прогресс-бар остатка дней
     assert '<code>[' in html_out
@@ -293,8 +297,8 @@ async def test_builder_without_hints_has_no_details(monkeypatch):
 
 def test_input_rich_message_flags():
     rich = rich_menu._input_rich_message('<p>x</p>', 'fa')
-    assert rich.is_rtl is True
-    assert rich.skip_entity_detection is True
+    assert rich.is_rtl
+    assert rich.skip_entity_detection
 
     assert rich_menu._input_rich_message('<p>x</p>', 'ru').is_rtl is None
 
@@ -305,7 +309,7 @@ async def test_try_send_disabled_by_setting(monkeypatch):
 
     sent = await rich_menu.try_send_rich_main_menu(bot, 1, _make_user(None), DummyTexts(), AsyncMock(), MagicMock())
 
-    assert sent is False
+    assert not sent
     bot.send_rich_message.assert_not_awaited()
 
 
@@ -320,15 +324,15 @@ async def test_try_send_unsupported_server_marks_unavailable(monkeypatch):
 
     sent = await rich_menu.try_send_rich_main_menu(bot, 1, _make_user(None), DummyTexts(), AsyncMock(), MagicMock())
 
-    assert sent is False
-    assert rich_menu.is_rich_menu_enabled() is False
+    assert not sent
+    assert not rich_menu.is_rich_menu_enabled()
 
     # Повторный вызов не трогает Bot API
     bot.send_rich_message.reset_mock()
     sent_again = await rich_menu.try_send_rich_main_menu(
         bot, 1, _make_user(None), DummyTexts(), AsyncMock(), MagicMock()
     )
-    assert sent_again is False
+    assert not sent_again
     bot.send_rich_message.assert_not_awaited()
 
 
@@ -343,9 +347,9 @@ async def test_try_send_render_error_does_not_disable_rich(monkeypatch):
 
     sent = await rich_menu.try_send_rich_main_menu(bot, 1, _make_user(None), DummyTexts(), AsyncMock(), MagicMock())
 
-    assert sent is False
+    assert not sent
     # Разовая ошибка рендера не выключает rich-меню целиком
-    assert rich_menu.is_rich_menu_enabled() is True
+    assert rich_menu.is_rich_menu_enabled()
 
 
 def _make_keyboard():
@@ -378,7 +382,7 @@ async def test_try_edit_text_message_uses_edit_message_text(monkeypatch):
 
     edited = await rich_menu.try_edit_rich_main_menu(callback, _make_user(None), DummyTexts(), AsyncMock(), keyboard)
 
-    assert edited is True
+    assert edited
     callback.bot.assert_awaited_once()
     method = callback.bot.await_args.args[0]
     assert isinstance(method, EditMessageText)
@@ -399,7 +403,7 @@ async def test_try_edit_photo_message_recreates_via_send(monkeypatch):
 
     edited = await rich_menu.try_edit_rich_main_menu(callback, _make_user(None), DummyTexts(), AsyncMock(), MagicMock())
 
-    assert edited is True
+    assert edited
     callback.message.delete.assert_awaited_once()
     callback.bot.send_rich_message.assert_awaited_once()
     assert callback.bot.send_rich_message.await_args.kwargs['chat_id'] == 100
@@ -418,8 +422,8 @@ async def test_try_edit_not_modified_is_success(monkeypatch):
         callback, _make_user(None), DummyTexts(), AsyncMock(), _make_keyboard()
     )
 
-    assert edited is True
-    assert rich_menu.is_rich_menu_enabled() is True
+    assert edited
+    assert rich_menu.is_rich_menu_enabled()
 
 
 async def test_try_edit_unsupported_on_edit_marks_unavailable(monkeypatch):
@@ -436,8 +440,8 @@ async def test_try_edit_unsupported_on_edit_marks_unavailable(monkeypatch):
         callback, _make_user(None), DummyTexts(), AsyncMock(), _make_keyboard()
     )
 
-    assert edited is False
-    assert rich_menu.is_rich_menu_enabled() is False
+    assert not edited
+    assert not rich_menu.is_rich_menu_enabled()
 
 
 async def test_try_edit_build_failure_falls_back(monkeypatch):
@@ -450,7 +454,7 @@ async def test_try_edit_build_failure_falls_back(monkeypatch):
 
     edited = await rich_menu.try_edit_rich_main_menu(callback, _make_user(None), DummyTexts(), AsyncMock(), MagicMock())
 
-    assert edited is False
+    assert not edited
     callback.bot.assert_not_awaited()
 
 
@@ -464,14 +468,14 @@ async def test_try_send_happy_path_sends_rich_message(monkeypatch):
 
     sent = await rich_menu.try_send_rich_main_menu(bot, 100, _make_user(None), DummyTexts(), AsyncMock(), keyboard)
 
-    assert sent is True
+    assert sent
     bot.send_rich_message.assert_awaited_once()
     kwargs = bot.send_rich_message.await_args.kwargs
     assert kwargs['chat_id'] == 100
     assert kwargs['reply_markup'] is keyboard
     assert '<h4>' in kwargs['rich_message'].html
     assert '<footer>' in kwargs['rich_message'].html
-    assert kwargs['rich_message'].skip_entity_detection is True
+    assert kwargs['rich_message'].skip_entity_detection
 
 
 async def test_try_send_forbidden_is_handled_without_fallback(monkeypatch):
@@ -487,8 +491,8 @@ async def test_try_send_forbidden_is_handled_without_fallback(monkeypatch):
 
     sent = await rich_menu.try_send_rich_main_menu(bot, 1, _make_user(None), DummyTexts(), AsyncMock(), MagicMock())
 
-    assert sent is True
-    assert rich_menu.is_rich_menu_enabled() is True
+    assert sent
+    assert rich_menu.is_rich_menu_enabled()
 
 
 async def test_try_edit_forbidden_is_handled_without_fallback(monkeypatch):
@@ -504,8 +508,8 @@ async def test_try_edit_forbidden_is_handled_without_fallback(monkeypatch):
         callback, _make_user(None), DummyTexts(), AsyncMock(), _make_keyboard()
     )
 
-    assert edited is True
-    assert rich_menu.is_rich_menu_enabled() is True
+    assert edited
+    assert rich_menu.is_rich_menu_enabled()
 
 
 async def test_try_edit_transient_edit_error_falls_back_without_disabling(monkeypatch):
@@ -524,8 +528,8 @@ async def test_try_edit_transient_edit_error_falls_back_without_disabling(monkey
         callback, _make_user(None), DummyTexts(), AsyncMock(), _make_keyboard()
     )
 
-    assert edited is False
-    assert rich_menu.is_rich_menu_enabled() is True
+    assert not edited
+    assert rich_menu.is_rich_menu_enabled()
     callback.bot.send_rich_message.assert_not_awaited()
 
 
@@ -547,9 +551,9 @@ async def test_try_edit_photo_delete_failure_falls_back_to_classic(monkeypatch):
         callback, _make_user(None), DummyTexts(), AsyncMock(), _make_keyboard()
     )
 
-    assert edited is False
+    assert not edited
     callback.bot.send_rich_message.assert_not_awaited()
-    assert rich_menu.is_rich_menu_enabled() is True
+    assert rich_menu.is_rich_menu_enabled()
 
 
 async def test_multi_tariff_table_is_fully_localized(monkeypatch):
@@ -646,7 +650,7 @@ async def test_show_main_menu_prefers_rich_and_falls_back(monkeypatch):
     classic_render.assert_awaited_once()
     assert classic_render.await_args.kwargs['caption'] == 'classic menu'
     assert classic_render.await_args.kwargs['keyboard'] is keyboard
-    assert rich_menu.is_rich_menu_enabled() is True
+    assert rich_menu.is_rich_menu_enabled()
 
 
 async def test_expired_subscription_renew_link_in_cabinet_mode(monkeypatch):
@@ -758,7 +762,7 @@ async def test_send_passes_message_effect(monkeypatch):
         bot, 1, _make_user(None), DummyTexts(), AsyncMock(), _make_keyboard()
     )
 
-    assert sent is True
+    assert sent
     assert bot.send_rich_message.await_args.kwargs['message_effect_id'] == '5046509860389126442'
 
 
@@ -784,7 +788,7 @@ async def test_rejected_effect_degrades_and_resends(monkeypatch):
         bot, 1, _make_user(None), DummyTexts(), AsyncMock(), _make_keyboard()
     )
 
-    assert sent is True
+    assert sent
     assert bot.send_rich_message.await_count == 2
     # Второй вызов — без эффекта; последующие отправки эффект не включают
     assert 'message_effect_id' not in bot.send_rich_message.await_args.kwargs
@@ -840,11 +844,11 @@ async def test_logo_fetch_failure_degrades_and_resends(monkeypatch):
         bot, 1, _make_user(None), DummyTexts(), AsyncMock(), _make_keyboard()
     )
 
-    assert sent is True
+    assert sent
     assert len(calls) == 2
     assert '<img' in calls[0]
     assert '<img' not in calls[1]
-    assert rich_menu.is_rich_menu_enabled() is True
+    assert rich_menu.is_rich_menu_enabled()
 
 
 @pytest.mark.parametrize('value', ['none', 'off', 'no', 'false', 'disabled', '-', 'NONE', ' None '])
@@ -880,7 +884,7 @@ async def test_non_http_logo_value_disables_logo_instead_of_breaking_menu(monkey
 
     assert rich_menu._resolve_rich_logo_url() == ''
     # к Telegram за такой картинкой даже не ходим — флаг недоступности не взводится
-    assert rich_menu._logo_unavailable is False
+    assert not rich_menu._logo_unavailable
 
 
 async def test_unknown_send_error_retries_without_logo(monkeypatch):
@@ -913,7 +917,7 @@ async def test_unknown_send_error_retries_without_logo(monkeypatch):
     assert len(calls) == 2
     assert '<img' in calls[0]
     assert '<img' not in calls[1]
-    assert rich_menu.is_rich_menu_enabled() is True
+    assert rich_menu.is_rich_menu_enabled()
 
 
 async def test_unknown_send_error_without_logo_falls_back_to_classic(monkeypatch):
@@ -929,7 +933,7 @@ async def test_unknown_send_error_without_logo_falls_back_to_classic(monkeypatch
         bot, 1, _make_user(None), DummyTexts(), AsyncMock(), _make_keyboard()
     )
 
-    assert sent is False
+    assert not sent
     assert bot.send_rich_message.await_count == 1
 
 
@@ -1098,7 +1102,7 @@ async def test_collapsible_disabled_keeps_plain_table(monkeypatch):
 
 
 def test_collapsible_flag_default_is_enabled():
-    assert Settings.model_fields['MAIN_MENU_RICH_SUBSCRIPTIONS_COLLAPSIBLE'].default is True
+    assert Settings.model_fields['MAIN_MENU_RICH_SUBSCRIPTIONS_COLLAPSIBLE'].default
 
 
 def test_tg_time_beyond_telegram_date_limit_falls_back_to_text():
@@ -1150,8 +1154,8 @@ def test_is_rich_date_error_matches_server_code():
     date_error = TelegramBadRequest(method=None, message='Bad Request: RICH_MESSAGE_DATE_INVALID')
     other_error = TelegramBadRequest(method=None, message='Bad Request: MESSAGE_TOO_LONG')
 
-    assert rich_menu._is_rich_date_error(date_error) is True
-    assert rich_menu._is_rich_date_error(other_error) is False
+    assert rich_menu._is_rich_date_error(date_error)
+    assert not rich_menu._is_rich_date_error(other_error)
 
 
 async def test_send_retries_without_tg_time_on_date_error():

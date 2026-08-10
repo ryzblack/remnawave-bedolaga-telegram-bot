@@ -34,6 +34,14 @@ class ButtonOpenMode(StrEnum):
     DIRECT = 'direct'  # Сразу открывает Mini App через WebAppInfo
 
 
+class ButtonStyle(StrEnum):
+    """Допустимые цвета кнопки Bot API 9.4."""
+
+    PRIMARY = 'primary'
+    SUCCESS = 'success'
+    DANGER = 'danger'
+
+
 class ButtonConditions(BaseModel):
     """Условия показа кнопки."""
 
@@ -104,6 +112,7 @@ class MenuButtonConfig(BaseModel):
     icon_custom_emoji_id: str | None = Field(
         default=None, max_length=100, description='ID кастомного Telegram emoji (Bot API 9.4+)'
     )
+    style: ButtonStyle | None = Field(default=None, description='Цвет кнопки Bot API 9.4')
 
     model_config = ConfigDict(extra='ignore')
 
@@ -189,6 +198,7 @@ class ButtonUpdateRequest(BaseModel):
     icon_custom_emoji_id: str | None = Field(
         default=None, max_length=100, description='ID кастомного Telegram emoji (Bot API 9.4+)'
     )
+    style: ButtonStyle | None = Field(default=None, description='Цвет кнопки Bot API 9.4')
 
     model_config = ConfigDict(extra='forbid')
 
@@ -229,6 +239,7 @@ class AddCustomButtonRequest(BaseModel):
     icon_custom_emoji_id: str | None = Field(
         default=None, max_length=100, description='ID кастомного Telegram emoji (Bot API 9.4+)'
     )
+    style: ButtonStyle | None = Field(default=None, description='Цвет кнопки Bot API 9.4')
 
     model_config = ConfigDict(extra='forbid')
 

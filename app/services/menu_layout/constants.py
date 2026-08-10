@@ -1,6 +1,29 @@
 """Константы для конструктора меню."""
 
-from typing import Any
+from typing import Any, Literal, TypedDict
+
+
+class ButtonSpec(TypedDict, total=False):
+    """Контракт записи кнопки в конфиге menu_layout (ТЗ раздел 3).
+
+    Адаптирован под фактическую схему: конфиг двухуровневый, `rows` ссылаются
+    на записи словаря `buttons`. Поля `style` и `icon_custom_emoji_id`
+    добавляет слайс B, админ переопределяет их через панель без релиза.
+    Значения `style` ограничены Bot API: primary, success, danger.
+    """
+
+    type: str  # 'builtin' | 'custom'
+    builtin_id: str
+    text: dict[str, str]  # тексты по языкам
+    action: str  # callback или webapp-действие
+    enabled: bool
+    visibility: str
+    conditions: dict[str, bool] | None
+    dynamic_text: bool
+    open_mode: str  # 'callback' | 'direct'
+    webapp_url: str | None
+    style: Literal['primary', 'success', 'danger'] | None
+    icon_custom_emoji_id: str | None
 
 
 # Ключ для хранения конфигурации в SystemSetting

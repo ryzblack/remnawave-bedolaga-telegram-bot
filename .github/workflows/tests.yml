@@ -1,0 +1,29 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: ['**']
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      # Версии из lock-файла, не из диапазонов (ТЗ раздел 5).
+      - run: uv sync --locked --group dev
+
+      # Юнит-слой работает без Postgres и Redis: tests/conftest.py
+      # подменяет драйверы заглушками. services: не нужны.
+      - name: Run tests
+        run: uv run pytest -q --cov=app --cov-report=term-missing

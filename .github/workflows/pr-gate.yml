@@ -1,0 +1,23 @@
+name: PR Gate
+
+on:
+  pull_request:
+    branches: ['**']
+
+jobs:
+  tests-changed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Гейт из ТЗ раздела 5: изменения в app/ требуют изменений в tests/.
+      - name: App changes require test changes
+        run: |
+          git fetch origin "${{ github.base_ref }}" --depth=1
+          git diff --name-only "origin/${{ github.base_ref }}...HEAD" > changed.txt
+          if grep -q '^app/' changed.txt && ! grep -q '^tests/' changed.txt; then
+            echo 'PR меняет app/ без изменений в tests/. Добавь тесты (ТЗ раздел 4).'
+            exit 1
+          fi

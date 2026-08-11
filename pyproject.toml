@@ -36,6 +36,7 @@ dev = [
     'pytest',
     'pytest-asyncio',
     'pytest-cov',
+    "hypothesis>=6.165.3",
 ]
 
 [tool.uv]

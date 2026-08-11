@@ -1,6 +1,7 @@
 import itertools
 
 import pytest
+from hypothesis import given, strategies as st
 
 from app.services.pricing_engine import PricingEngine, RenewalPricing
 
@@ -40,6 +41,22 @@ class TestApplyDiscount:
 
     def test_integer_floor_division(self):
         assert PricingEngine.apply_discount(99900, 30) == 69930
+
+
+def test_channel_and_offer_discounts_are_additive():
+    assert PricingEngine.apply_additive_discounts(10_000, 5, 20) == (7_500, 25)
+
+
+@given(
+    amount=st.integers(min_value=0, max_value=10**9),
+    percents=st.lists(st.integers(min_value=-500, max_value=500), max_size=8),
+)
+def test_additive_discount_invariants(amount, percents):
+    final, total = PricingEngine.apply_additive_discounts(amount, *percents)
+    assert 0 <= total <= 100
+    assert 0 <= final <= amount
+    assert final == PricingEngine.apply_discount(amount, total)
+    assert PricingEngine.apply_additive_discounts(amount, *reversed(percents)) == (final, total)
 
 
 class TestStackedDiscounts:

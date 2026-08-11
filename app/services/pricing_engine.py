@@ -110,6 +110,11 @@ class PricingEngine:
         return amount_kopeks - discount
 
     @staticmethod
+    def apply_additive_discounts(amount_kopeks: int, *percents: int) -> tuple[int, int]:
+        total_percent = min(100, sum(max(0, min(100, percent)) for percent in percents))
+        return PricingEngine.apply_discount(amount_kopeks, total_percent), total_percent
+
+    @staticmethod
     def apply_stacked_discounts(
         amount: int,
         group_percent: int,

@@ -107,6 +107,10 @@ async def setup_bot() -> tuple[Bot, Dispatcher]:
 
     bot = create_bot()
 
+    from app.services.channel_subscription_service import channel_subscription_service
+
+    channel_subscription_service.bot = bot
+
     # Token-authoritative username so gift/referral/deep links never point at a stale bot.
     from app.utils.bot_identity import sync_bot_username
 

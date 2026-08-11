@@ -114,6 +114,8 @@ class ChannelSubscriptionService:
         self,
         telegram_id: int,
         channels: list[dict],
+        *,
+        default_on_unknown: bool = True,
     ) -> dict[str, bool]:
         """Internal: check subscriptions for a given list of channels.
 
@@ -167,10 +169,10 @@ class ChannelSubscriptionService:
                     check_result = await self._rate_limited_check(telegram_id, ch['channel_id'])
                     if check_result is None:
                         # Uncertain — keep last known DB value if any, otherwise
-                        # default to True so a transient API hiccup never punishes
-                        # a paying user (Telegram bug #313502).
+                        # use the caller's safe default so required-channel checks
+                        # preserve access while optional discounts fail closed.
                         last_known = sub_map_local.get(ch['channel_id'])
-                        is_member = last_known.is_member if last_known else True
+                        is_member = last_known.is_member if last_known else default_on_unknown
                         result[ch['channel_id']] = is_member
                         # Do NOT persist the uncertain value — let the next check
                         # try again with fresh API state.
@@ -192,9 +194,24 @@ class ChannelSubscriptionService:
             sub_map_local = locals().get('sub_map', {})
             for ch in channels_needing_api:
                 last_known = sub_map_local.get(ch['channel_id'])
-                result[ch['channel_id']] = last_known.is_member if last_known else True
+                result[ch['channel_id']] = last_known.is_member if last_known else default_on_unknown
 
         return result
+
+    async def is_user_subscribed_to_channel(
+        self,
+        telegram_id: int,
+        channel_id: str,
+        *,
+        default_on_unknown: bool = False,
+    ) -> bool:
+        """Check one channel, failing closed when membership cannot be verified."""
+        statuses = await self._check_user_subscriptions_for_channels(
+            telegram_id,
+            [{'channel_id': channel_id}],
+            default_on_unknown=default_on_unknown,
+        )
+        return statuses.get(channel_id, default_on_unknown)
 
     async def is_user_subscribed_to_all(self, telegram_id: int) -> bool:
         """Quick check: is user subscribed to ALL required channels?"""

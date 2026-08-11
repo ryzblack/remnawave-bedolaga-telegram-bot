@@ -156,6 +156,9 @@ class Settings(BaseSettings):
     CHANNEL_IS_REQUIRED_SUB: bool = False
     CHANNEL_DISABLE_TRIAL_ON_UNSUBSCRIBE: bool = True
     CHANNEL_REQUIRED_FOR_ALL: bool = False
+    CHANNEL_DISCOUNT_ENABLED: bool = False
+    CHANNEL_DISCOUNT_USERNAME: str = 'uifail'
+    CHANNEL_DISCOUNT_PERCENT: int = 5
 
     DATABASE_URL: str | None = None
 

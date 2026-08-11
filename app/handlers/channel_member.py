@@ -23,6 +23,7 @@ from app.database.models import SubscriptionStatus, UserStatus
 from app.keyboards.inline import get_channel_sub_keyboard
 from app.localization.loader import DEFAULT_LANGUAGE
 from app.localization.texts import get_texts
+from app.services.channel_discount_service import channel_discount_service
 from app.services.channel_subscription_service import channel_subscription_service
 from app.services.subscription_service import SubscriptionService
 
@@ -44,8 +45,17 @@ async def on_user_joined_channel(event: ChatMemberUpdated, bot: Bot) -> None:
     user = event.new_chat_member.user
     channel_id = str(event.chat.id)  # Normalize int to str (DB stores string)
 
-    # FILTER: Only process events for required channels
-    if not await _is_required_channel(channel_id):
+    is_required = await _is_required_channel(channel_id)
+    discount_username = await channel_discount_service.get_channel_username()
+    is_discount = bool(
+        discount_username and event.chat.username and event.chat.username.casefold() == discount_username.casefold()
+    )
+    if not is_required and not is_discount:
+        return
+
+    if is_discount:
+        await channel_discount_service.on_user_joined(user.id)
+    if not is_required:
         return
 
     await channel_subscription_service.on_user_joined(user.id, channel_id)
@@ -139,8 +149,17 @@ async def on_user_left_channel(event: ChatMemberUpdated, bot: Bot) -> None:
     user = event.old_chat_member.user
     channel_id = str(event.chat.id)  # Normalize int to str (DB stores string)
 
-    # FILTER: Only process events for required channels
-    if not await _is_required_channel(channel_id):
+    is_required = await _is_required_channel(channel_id)
+    discount_username = await channel_discount_service.get_channel_username()
+    is_discount = bool(
+        discount_username and event.chat.username and event.chat.username.casefold() == discount_username.casefold()
+    )
+    if not is_required and not is_discount:
+        return
+
+    if is_discount:
+        await channel_discount_service.on_user_left(user.id)
+    if not is_required:
         return
 
     await channel_subscription_service.on_user_left(user.id, channel_id)

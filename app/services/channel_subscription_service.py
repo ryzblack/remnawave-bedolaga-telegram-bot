@@ -8,6 +8,7 @@ Architecture for 100k+ users:
 
 import asyncio
 from datetime import UTC, datetime
+from typing import Any, cast
 
 import structlog
 from aiogram import Bot
@@ -144,17 +145,18 @@ class ChannelSubscriptionService:
         if channels_needing_db:
             async with AsyncSessionLocal() as db:
                 subs = await get_user_channel_subs(db, telegram_id)
-                sub_map = {s.channel_id: s for s in subs}
+                sub_map: dict[str, Any] = {cast('str', s.channel_id): s for s in subs}
 
                 for ch in channels_needing_db:
                     channel_id = ch['channel_id']
                     sub = sub_map.get(channel_id)
 
-                    if sub and sub.checked_at:
+                    if sub is not None and sub.checked_at is not None:
                         age = (datetime.now(UTC) - sub.checked_at).total_seconds()
                         if age < DB_FRESHNESS_SECONDS:
-                            result[channel_id] = sub.is_member
-                            await ChannelSubCache.set_sub_status(telegram_id, channel_id, sub.is_member)
+                            is_member = bool(sub.is_member)
+                            result[channel_id] = is_member
+                            await ChannelSubCache.set_sub_status(telegram_id, channel_id, is_member)
                             continue
 
                     channels_needing_api.append(ch)
@@ -168,11 +170,13 @@ class ChannelSubscriptionService:
                 for ch in channels_needing_api:
                     check_result = await self._rate_limited_check(telegram_id, ch['channel_id'])
                     if check_result is None:
-                        # Uncertain — keep last known DB value if any, otherwise
-                        # use the caller's safe default so required-channel checks
-                        # preserve access while optional discounts fail closed.
+                        if not default_on_unknown:
+                            result[ch['channel_id']] = False
+                            continue
+                        # Required-channel checks preserve the last known value so
+                        # transient Telegram failures never revoke paid access.
                         last_known = sub_map_local.get(ch['channel_id'])
-                        is_member = last_known.is_member if last_known else default_on_unknown
+                        is_member = bool(last_known.is_member) if last_known is not None else default_on_unknown
                         result[ch['channel_id']] = is_member
                         # Do NOT persist the uncertain value — let the next check
                         # try again with fresh API state.
@@ -193,8 +197,11 @@ class ChannelSubscriptionService:
             )
             sub_map_local = locals().get('sub_map', {})
             for ch in channels_needing_api:
+                if not default_on_unknown:
+                    result[ch['channel_id']] = False
+                    continue
                 last_known = sub_map_local.get(ch['channel_id'])
-                result[ch['channel_id']] = last_known.is_member if last_known else default_on_unknown
+                result[ch['channel_id']] = bool(last_known.is_member) if last_known is not None else default_on_unknown
 
         return result
 
@@ -310,9 +317,12 @@ class ChannelSubscriptionService:
         deactivate subs on `False` must now skip on `None` so a transient API hiccup
         no longer revokes paid access.
         """
+        if self.bot is None:
+            return None
+        bot = cast('Bot', self.bot)
         async with _API_SEMAPHORE:
             try:
-                member = await self.bot.get_chat_member(chat_id=channel_id, user_id=telegram_id)
+                member = await bot.get_chat_member(chat_id=channel_id, user_id=telegram_id)
                 await asyncio.sleep(_API_DELAY)
                 return member.status in GOOD_STATUSES
             except TelegramRetryAfter as e:
@@ -327,7 +337,7 @@ class ChannelSubscriptionService:
                     return None
                 await asyncio.sleep(e.retry_after)
                 try:
-                    member = await self.bot.get_chat_member(chat_id=channel_id, user_id=telegram_id)
+                    member = await bot.get_chat_member(chat_id=channel_id, user_id=telegram_id)
                     return member.status in GOOD_STATUSES
                 except Exception:
                     logger.error('Double failure after rate-limit retry', channel_id=channel_id)

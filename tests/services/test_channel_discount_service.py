@@ -1,7 +1,10 @@
+from datetime import UTC, datetime
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, settings
 from app.services.channel_discount_service import ChannelDiscountService
@@ -117,8 +120,37 @@ async def test_one_channel_membership_defaults_unknown_to_false() -> None:
     upsert.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('bot', [AsyncMock(), None], ids=['telegram-uncertain', 'no-bot'])
+async def test_one_channel_unknown_ignores_stale_true_membership(bot) -> None:
+    service = ChannelSubscriptionService(bot=bot)
+    service._rate_limited_check = AsyncMock(return_value=None)
+    stale_true = SimpleNamespace(
+        channel_id='@uifail',
+        is_member=True,
+        checked_at=datetime(2020, 1, 1, tzinfo=UTC),
+    )
+    db = AsyncMock()
+
+    with (
+        patch('app.services.channel_subscription_service.AsyncSessionLocal') as session_local,
+        patch('app.services.channel_subscription_service.ChannelSubCache.get_sub_statuses', AsyncMock(return_value={})),
+        patch(
+            'app.services.channel_subscription_service.get_user_channel_subs',
+            AsyncMock(return_value=[stale_true]),
+        ),
+        patch('app.services.channel_subscription_service.upsert_user_channel_sub', AsyncMock()) as upsert,
+    ):
+        session_local.return_value.__aenter__ = AsyncMock(return_value=db)
+        session_local.return_value.__aexit__ = AsyncMock(return_value=None)
+        result = await service.is_user_subscribed_to_channel(123, '@uifail')
+
+    assert result is False
+    upsert.assert_not_awaited()
+
+
 def test_discount_settings_defaults_and_category() -> None:
-    defaults = Settings()
+    defaults = Settings(BOT_TOKEN='test-token')
     assert defaults.CHANNEL_DISCOUNT_ENABLED is False
     assert defaults.CHANNEL_DISCOUNT_USERNAME == 'uifail'
     assert defaults.CHANNEL_DISCOUNT_PERCENT == 5
@@ -147,7 +179,8 @@ async def test_set_value_changes_next_resolution_without_restart(monkeypatch, en
         bot_configuration_service._env_override_keys - {'CHANNEL_DISCOUNT_PERCENT'},
     )
 
+    db = cast('AsyncSession', AsyncMock())
     with patch('app.services.system_settings_service.upsert_system_setting', AsyncMock()):
-        await bot_configuration_service.set_value(object(), 'CHANNEL_DISCOUNT_PERCENT', 17)
+        await bot_configuration_service.set_value(db, 'CHANNEL_DISCOUNT_PERCENT', 17)
 
     assert await service.resolve_percent(SimpleNamespace(telegram_id=123)) == 17

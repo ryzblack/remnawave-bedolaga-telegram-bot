@@ -1,11 +1,9 @@
-# pyright: reportArgumentType=false
-
 import os
 import sys
 import types
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -202,7 +200,7 @@ async def test_submit_subscription_renewal_uses_balance_when_sufficient(monkeypa
         captured['description'] = description
         return SubscriptionRenewalResult(
             subscription=types.SimpleNamespace(id=sub.id, end_date=datetime.now(UTC)),
-            transaction=types.SimpleNamespace(id=501),
+            transaction=cast('Any', types.SimpleNamespace(id=501)),
             total_amount_kopeks=pricing.final_total,
             charged_from_balance_kopeks=charge,
             old_end_date=sub.end_date,
@@ -221,7 +219,10 @@ async def test_submit_subscription_renewal_uses_balance_when_sufficient(monkeypa
         periodId='days:30',
     )
 
-    response = await miniapp.submit_subscription_renewal_endpoint(payload, db=types.SimpleNamespace())
+    response = await miniapp.submit_subscription_renewal_endpoint(
+        payload,
+        db=cast('Any', types.SimpleNamespace()),
+    )
 
     assert response.success is True
     assert response.requires_payment is False
@@ -313,7 +314,10 @@ async def test_submit_subscription_renewal_returns_cryptobot_invoice(monkeypatch
         method='cryptobot',
     )
 
-    response = await miniapp.submit_subscription_renewal_endpoint(payload, db=types.SimpleNamespace())
+    response = await miniapp.submit_subscription_renewal_endpoint(
+        payload,
+        db=cast('Any', types.SimpleNamespace()),
+    )
 
     assert response.success is False
     assert response.requires_payment is True
@@ -409,7 +413,10 @@ async def test_submit_subscription_renewal_rounds_up_cryptobot_amount(monkeypatc
         method='cryptobot',
     )
 
-    response = await miniapp.submit_subscription_renewal_endpoint(payload, db=types.SimpleNamespace())
+    response = await miniapp.submit_subscription_renewal_endpoint(
+        payload,
+        db=cast('Any', types.SimpleNamespace()),
+    )
 
     assert response.requires_payment is True
     assert captured.get('amount_usd') == pytest.approx(1.01)
@@ -473,7 +480,7 @@ async def test_cryptobot_renewal_uses_pricing_snapshot(monkeypatch):
         captured['payment_method'] = payment_method
         return SubscriptionRenewalResult(
             subscription=types.SimpleNamespace(id=sub.id, end_date=datetime.now(UTC)),
-            transaction=types.SimpleNamespace(id=999),
+            transaction=cast('Any', types.SimpleNamespace(id=999)),
             total_amount_kopeks=pricing.final_total,
             charged_from_balance_kopeks=charge_balance_amount or pricing.final_total,
             old_end_date=None,
@@ -495,7 +502,7 @@ async def test_cryptobot_renewal_uses_pricing_snapshot(monkeypatch):
     )
 
     result = await mixin._process_subscription_renewal_payment(
-        db=types.SimpleNamespace(),
+        db=cast('Any', types.SimpleNamespace()),
         payment=payment,
         descriptor=descriptor,
         cryptobot_crud=cryptobot_crud,
@@ -586,7 +593,7 @@ async def test_cryptobot_renewal_accepts_changed_pricing_without_snapshot(monkey
     )
 
     result = await mixin._process_subscription_renewal_payment(
-        db=types.SimpleNamespace(),
+        db=cast('Any', types.SimpleNamespace()),
         payment=payment,
         descriptor=descriptor,
         cryptobot_crud=cryptobot_crud,
@@ -671,7 +678,7 @@ async def test_cryptobot_webhook_uses_inline_payload_when_db_missing(monkeypatch
         captured['payment_method'] = payment_method
         return SubscriptionRenewalResult(
             subscription=types.SimpleNamespace(id=sub.id, end_date=datetime.now(UTC)),
-            transaction=types.SimpleNamespace(id=1234),
+            transaction=cast('Any', types.SimpleNamespace(id=1234)),
             total_amount_kopeks=pricing.final_total,
             charged_from_balance_kopeks=charge_balance_amount or pricing.final_total,
             old_end_date=None,
@@ -729,7 +736,7 @@ async def test_cryptobot_webhook_uses_inline_payload_when_db_missing(monkeypatch
         },
     }
 
-    result = await mixin.process_cryptobot_webhook(DummyDb(), webhook_payload)
+    result = await mixin.process_cryptobot_webhook(cast('Any', DummyDb()), webhook_payload)
 
     assert result is True
     assert captured['pricing'].final_total == 9000
@@ -777,7 +784,7 @@ async def test_create_payment_link_pal24_uses_selected_option(monkeypatch):
         option='card',
     )
 
-    response = await miniapp.create_payment_link(payload, db=types.SimpleNamespace())
+    response = await miniapp.create_payment_link(payload, db=cast('Any', types.SimpleNamespace()))
 
     assert response.payment_url == 'https://card'
     assert response.extra['selected_option'] == 'card'
@@ -821,7 +828,7 @@ async def test_create_payment_link_wata_returns_payload(monkeypatch):
         amountKopeks=25000,
     )
 
-    response = await miniapp.create_payment_link(payload, db=types.SimpleNamespace())
+    response = await miniapp.create_payment_link(payload, db=cast('Any', types.SimpleNamespace()))
 
     assert response.payment_url == 'https://wata.example/pay'
     assert response.amount_kopeks == 25000
@@ -874,7 +881,11 @@ async def test_resolve_yookassa_status_includes_identifiers(monkeypatch):
         payload='payload123',
     )
 
-    result = await miniapp._resolve_yookassa_payment_status(db=None, user=user, query=query)
+    result = await miniapp._resolve_yookassa_payment_status(
+        db=cast('Any', None),
+        user=cast('Any', user),
+        query=query,
+    )
 
     assert result.extra['local_payment_id'] == 55
     assert result.extra['payment_id'] == 'yk_1'
@@ -921,9 +932,9 @@ async def test_resolve_payment_status_supports_yookassa_sbp(monkeypatch):
     )
 
     result = await miniapp._resolve_payment_status_entry(
-        payment_service=types.SimpleNamespace(),
-        db=None,
-        user=user,
+        payment_service=cast('Any', types.SimpleNamespace()),
+        db=cast('Any', None),
+        user=cast('Any', user),
         query=query,
     )
 
@@ -982,9 +993,9 @@ async def test_resolve_pal24_status_includes_identifiers(monkeypatch):
     )
 
     result = await miniapp._resolve_pal24_payment_status(
-        StubPal24Service(),
-        db=None,
-        user=user,
+        cast('Any', StubPal24Service()),
+        db=cast('Any', None),
+        user=cast('Any', user),
         query=query,
     )
 
@@ -1036,9 +1047,9 @@ async def test_resolve_wata_payment_status_success():
     )
 
     result = await miniapp._resolve_wata_payment_status(
-        StubWataService(),
-        db=None,
-        user=types.SimpleNamespace(id=9),
+        cast('Any', StubWataService()),
+        db=cast('Any', None),
+        user=cast('Any', types.SimpleNamespace(id=9)),
         query=query,
     )
 
@@ -1092,9 +1103,9 @@ async def test_resolve_wata_payment_status_uses_payment_link_lookup(monkeypatch)
     )
 
     result = await miniapp._resolve_wata_payment_status(
-        StubWataService(),
-        db=None,
-        user=types.SimpleNamespace(id=7),
+        cast('Any', StubWataService()),
+        db=cast('Any', None),
+        user=cast('Any', types.SimpleNamespace(id=7)),
         query=query,
     )
 
@@ -1156,7 +1167,7 @@ async def test_create_payment_link_stars_normalizes_amount(monkeypatch):
         amountKopeks=101000,
     )
 
-    response = await miniapp.create_payment_link(payload, db=types.SimpleNamespace())
+    response = await miniapp.create_payment_link(payload, db=cast('Any', types.SimpleNamespace()))
 
     assert response.payment_url == 'https://invoice.example'
     assert response.amount_kopeks == 100000
@@ -1180,7 +1191,7 @@ async def test_get_payment_methods_exposes_stars_min_amount(monkeypatch):
 
     payload = MiniAppPaymentMethodsRequest(initData='abc')
 
-    response = await miniapp.get_payment_methods(payload, db=types.SimpleNamespace())
+    response = await miniapp.get_payment_methods(payload, db=cast('Any', types.SimpleNamespace()))
 
     stars_method = next((method for method in response.methods if method.id == 'stars'), None)
     assert stars_method is not None
@@ -1204,7 +1215,7 @@ async def test_get_payment_methods_includes_wata(monkeypatch):
     monkeypatch.setattr(miniapp, '_resolve_user_from_init_data', fake_resolve_user)
 
     payload = MiniAppPaymentMethodsRequest(initData='abc')
-    response = await miniapp.get_payment_methods(payload, db=types.SimpleNamespace())
+    response = await miniapp.get_payment_methods(payload, db=cast('Any', types.SimpleNamespace()))
 
     wata_method = next((method for method in response.methods if method.id == 'wata'), None)
 
@@ -1231,7 +1242,7 @@ async def test_get_payment_methods_marks_mulenpay_iframe(monkeypatch):
     monkeypatch.setattr(miniapp, '_resolve_user_from_init_data', fake_resolve_user)
 
     payload = MiniAppPaymentMethodsRequest(initData='abc')
-    response = await miniapp.get_payment_methods(payload, db=types.SimpleNamespace())
+    response = await miniapp.get_payment_methods(payload, db=cast('Any', types.SimpleNamespace()))
 
     mulenpay_method = next((method for method in response.methods if method.id == 'mulenpay'), None)
     assert mulenpay_method is not None

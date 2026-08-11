@@ -1,7 +1,5 @@
-# pyright: reportArgumentType=false, reportAttributeAccessIssue=false
-
 import itertools
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from hypothesis import given, strategies as st
@@ -24,6 +22,15 @@ def test_renewal_pricing_is_frozen():
     assert p.final_total == 34000
     with pytest.raises(AttributeError):
         setattr(p, 'final_total', 0)  # noqa: B010
+
+
+def test_renewal_pricing_old_positional_breakdown_slot_is_preserved():
+    breakdown = {'server_ids': [1, 2]}
+
+    pricing = RenewalPricing(10_000, 0, 0, 0, 0, 0, 10_000, 30, False, cast('Any', breakdown))
+
+    assert pricing.breakdown == breakdown
+    assert pricing.channel_discount == 0
 
 
 class TestApplyDiscount:

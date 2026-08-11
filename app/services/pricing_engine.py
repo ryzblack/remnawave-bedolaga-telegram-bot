@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import structlog
 
@@ -71,8 +71,8 @@ class RenewalPricing:
     final_total: int  # kopeks — amount to charge
     period_days: int
     is_tariff_mode: bool
-    channel_discount: int = 0  # kopeks deducted
     breakdown: dict[str, Any] = field(default_factory=dict)
+    channel_discount: int = 0  # kopeks deducted
 
     @property
     def original_total(self) -> int:
@@ -406,9 +406,10 @@ class PricingEngine:
         """Daily → Periodic: оплата кратчайшего периода нового тарифа с group + offer discount."""
         min_period_days = 30
         min_period_price = 0
-        if new_tariff.period_prices:
-            min_period_days = min(int(k) for k in new_tariff.period_prices.keys())
-            min_period_price = new_tariff.period_prices.get(str(min_period_days), 0) or 0
+        period_prices = getattr(new_tariff, 'period_prices', None) or {}
+        if period_prices:
+            min_period_days = min(int(k) for k in period_prices)
+            min_period_price = period_prices.get(str(min_period_days), 0) or 0
 
         if min_period_price <= 0:
             return TariffSwitchResult(
@@ -464,7 +465,7 @@ class PricingEngine:
             logger.error('Ошибка пакетной загрузки серверов', error=str(e), squad_uuids=country_uuids)
             return 0, [{'uuid': uuid, 'id': None, 'price': 0, 'status': 'error'} for uuid in country_uuids]
 
-        server_map = {s.squad_uuid: s for s in servers}
+        server_map = {str(getattr(server, 'squad_uuid', '') or ''): server for server in servers}
 
         total_price = 0
         details: list[dict] = []
@@ -476,17 +477,17 @@ class PricingEngine:
                 details.append({'uuid': uuid, 'id': None, 'price': 0, 'status': 'not_found'})
                 continue
 
-            price = server.price_kopeks or 0
+            price = int(getattr(server, 'price_kopeks', 0) or 0)
             status = 'available'
 
-            if not server.is_available:
+            if not bool(getattr(server, 'is_available', False)):
                 status = 'unavailable'
                 logger.warning(
                     'Сервер недоступен, используем реальную цену',
                     squad_uuid=uuid,
                     price_kopeks=price,
                 )
-            elif server.is_full:
+            elif bool(getattr(server, 'is_full', False)):
                 status = 'full'
                 logger.warning(
                     'Сервер переполнен, используем реальную цену',
@@ -494,7 +495,7 @@ class PricingEngine:
                     price_kopeks=price,
                 )
             elif promo_group_id is not None:
-                allowed_ids = [pg.id for pg in (server.allowed_promo_groups or [])]
+                allowed_ids = [int(getattr(group, 'id', 0) or 0) for group in (server.allowed_promo_groups or [])]
                 if allowed_ids and promo_group_id not in allowed_ids:
                     status = 'not_allowed'
                     logger.warning(
@@ -575,8 +576,8 @@ class PricingEngine:
         user: User | None = None,
     ) -> RenewalPricing:
         """Price calculation when subscription is linked to a Tariff."""
-        tariff = subscription.tariff
-        device_limit = subscription.device_limit or 0
+        tariff = cast('Tariff', getattr(subscription, 'tariff', None))
+        device_limit = int(getattr(subscription, 'device_limit', 0) or 0)
         return await self._calculate_tariff_core(
             tariff,
             period_days,
@@ -617,10 +618,11 @@ class PricingEngine:
                         base_price = int(custom_price)
 
         # --- Extra devices (monthly × months) ---
+        tariff_device_price = getattr(tariff, 'device_price_kopeks', None)
         device_price_per_unit = (
-            tariff.device_price_kopeks if tariff.device_price_kopeks is not None else settings.PRICE_PER_DEVICE
+            int(tariff_device_price) if tariff_device_price is not None else settings.PRICE_PER_DEVICE
         )
-        tariff_device_limit = tariff.device_limit or 0
+        tariff_device_limit = int(getattr(tariff, 'device_limit', 0) or 0)
         extra_devices = max(0, (device_limit or 0) - tariff_device_limit)
         if is_daily and period_days <= 1:
             devices_price = extra_devices * device_price_per_unit
@@ -670,7 +672,7 @@ class PricingEngine:
 
         breakdown = dataclasses.asdict(
             TariffBreakdown(
-                tariff_id=tariff.id,
+                tariff_id=int(getattr(tariff, 'id', 0) or 0),
                 extra_devices=extra_devices,
                 group_discount_pct={'period': period_pct, 'devices': devices_pct},
                 offer_discount_pct=offer_pct,
@@ -717,7 +719,9 @@ class PricingEngine:
         Public method that delegates to _calculate_tariff_core.
         If device_limit is None, uses the tariff's included limit (no extra devices).
         """
-        effective_device_limit = device_limit if device_limit is not None else (tariff.device_limit or 0)
+        effective_device_limit = (
+            device_limit if device_limit is not None else int(getattr(tariff, 'device_limit', 0) or 0)
+        )
         return await self._calculate_tariff_core(
             tariff,
             period_days,
@@ -894,14 +898,13 @@ class PricingEngine:
         Thin wrapper that extracts raw params from a Subscription
         and delegates to _calculate_classic_core.
         """
-        connected_squads: list[str] = subscription.connected_squads or []
+        connected_squads = list(getattr(subscription, 'connected_squads', None) or [])
+        subscription_traffic = getattr(subscription, 'traffic_limit_gb', None)
         traffic_limit_gb = (
-            subscription.traffic_limit_gb
-            if subscription.traffic_limit_gb is not None
-            else settings.DEFAULT_TRAFFIC_LIMIT_GB
+            int(subscription_traffic) if subscription_traffic is not None else settings.DEFAULT_TRAFFIC_LIMIT_GB
         )
-        purchased_traffic_gb = subscription.purchased_traffic_gb or 0
-        device_limit = subscription.device_limit or 0
+        purchased_traffic_gb = int(getattr(subscription, 'purchased_traffic_gb', 0) or 0)
+        device_limit = int(getattr(subscription, 'device_limit', 0) or 0)
 
         return await self._calculate_classic_core(
             db,

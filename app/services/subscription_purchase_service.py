@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 import structlog
 from sqlalchemy import select
@@ -286,9 +286,10 @@ def _build_server_option(
 ) -> PurchaseServerOption:
     base_per_month = int(getattr(server, 'price_kopeks', 0) or 0)
     discounted_per_month, _ = apply_percentage_discount(base_per_month, discount_percent)
+    server_uuid = str(getattr(server, 'squad_uuid', '') or '')
     return PurchaseServerOption(
-        uuid=server.squad_uuid,
-        name=getattr(server, 'display_name', server.squad_uuid) or server.squad_uuid,
+        uuid=server_uuid,
+        name=str(getattr(server, 'display_name', server_uuid) or server_uuid),
         price_per_month=discounted_per_month,
         price_label=texts.format_price(discounted_per_month),
         original_price_per_month=base_per_month,
@@ -331,24 +332,27 @@ class MiniAppSubscriptionPurchaseService:
             db,
             promo_group_id=getattr(user, 'promo_group_id', None),
         )
-        server_catalog: dict[str, ServerSquad] = {server.squad_uuid: server for server in available_servers}
+        server_catalog: dict[str, ServerSquad] = {
+            str(getattr(server, 'squad_uuid', '') or ''): server for server in available_servers
+        }
 
-        if subscription and subscription.connected_squads:
-            for uuid in subscription.connected_squads:
-                if uuid in server_catalog:
-                    continue
-                try:
-                    existing = await get_server_squad_by_uuid(db, uuid)
-                except Exception as error:  # pragma: no cover - defensive logging
-                    logger.warning('Failed to load server squad', uuid=uuid, error=error)
-                    existing = None
-                if existing:
-                    server_catalog[uuid] = existing
+        connected_squads = list(getattr(subscription, 'connected_squads', None) or [])
+        for raw_uuid in connected_squads:
+            uuid = str(raw_uuid)
+            if uuid in server_catalog:
+                continue
+            try:
+                existing = await get_server_squad_by_uuid(db, uuid)
+            except Exception as error:  # pragma: no cover - defensive logging
+                logger.warning('Failed to load server squad', uuid=uuid, error=error)
+                existing = None
+            if existing is not None:
+                server_catalog[uuid] = existing
 
         server_uuid_to_id: dict[str, int] = {}
         for server in server_catalog.values():
             try:
-                server_uuid_to_id[server.squad_uuid] = int(getattr(server, 'id', 0) or 0)
+                server_uuid_to_id[str(getattr(server, 'squad_uuid', '') or '')] = int(getattr(server, 'id', 0) or 0)
             except (TypeError, ValueError):
                 continue
 
@@ -356,7 +360,7 @@ class MiniAppSubscriptionPurchaseService:
         if not default_connected:
             for server in available_servers:
                 if getattr(server, 'is_available', True) and not getattr(server, 'is_full', False):
-                    default_connected = [server.squad_uuid]
+                    default_connected = [str(getattr(server, 'squad_uuid', '') or '')]
                     break
 
         available_periods: Sequence[int] = settings.get_available_subscription_periods()
@@ -366,15 +370,15 @@ class MiniAppSubscriptionPurchaseService:
         default_devices = settings.DEFAULT_DEVICE_LIMIT
         # Для триала НЕ используем его ограничения как дефолтные,
         # чтобы при продлении клиент получил стандартные значения платной подписки
-        is_trial_subscription = subscription and getattr(subscription, 'is_trial', False)
-        if subscription and getattr(subscription, 'device_limit', None) and not is_trial_subscription:
-            default_devices = max(default_devices, int(subscription.device_limit))
+        is_trial_subscription = bool(subscription is not None and getattr(subscription, 'is_trial', False))
+        if subscription is not None and getattr(subscription, 'device_limit', None) and not is_trial_subscription:
+            default_devices = max(default_devices, int(getattr(subscription, 'device_limit', 0) or 0))
 
         fixed_traffic_value = None
         if settings.is_traffic_fixed():
             fixed_traffic_value = settings.get_fixed_traffic_limit()
-        elif subscription and subscription.traffic_limit_gb is not None and not is_trial_subscription:
-            fixed_traffic_value = subscription.traffic_limit_gb
+        elif subscription is not None and subscription.traffic_limit_gb is not None and not is_trial_subscription:
+            fixed_traffic_value = int(getattr(subscription, 'traffic_limit_gb', 0) or 0)
 
         default_period_days = available_periods[0] if available_periods else 30
 
@@ -712,7 +716,7 @@ class MiniAppSubscriptionPurchaseService:
         context: PurchaseOptionsContext,
         selection: PurchaseSelection,
     ) -> PurchasePricingResult:
-        get_texts(getattr(context.user, 'language', None))
+        get_texts(str(getattr(context.user, 'language', '') or ''))
         months = selection.period.months
 
         # PricingEngine — single source of truth (includes promo-offer internally).
@@ -736,15 +740,24 @@ class MiniAppSubscriptionPurchaseService:
         details = PricingEngine.classic_pricing_to_purchase_details(pricing)
 
         base_original_total = pricing.original_total
-        discounted_total = pricing.final_total + pricing.promo_offer_discount  # subtotal before offer
+        discounted_total = pricing.final_total
         promo_discount_value = pricing.promo_offer_discount
         promo_percent = pricing.breakdown.get('offer_discount_pct', 0)
 
         is_valid = validate_pricing_calculation(
-            details.get('base_price', 0),
-            (details.get('traffic_price_per_month', 0) - details.get('traffic_discount_total', 0) // max(1, months))
-            + (details.get('servers_price_per_month', 0) - details.get('servers_discount_total', 0) // max(1, months))
-            + (details.get('devices_price_per_month', 0) - details.get('devices_discount_total', 0) // max(1, months)),
+            int(details.get('base_price', 0) or 0),
+            (
+                int(details.get('traffic_price_per_month', 0) or 0)
+                - int(details.get('traffic_discount_total', 0) or 0) // max(1, months)
+            )
+            + (
+                int(details.get('servers_price_per_month', 0) or 0)
+                - int(details.get('servers_discount_total', 0) or 0) // max(1, months)
+            )
+            + (
+                int(details.get('devices_price_per_month', 0) or 0)
+                - int(details.get('devices_discount_total', 0) or 0) // max(1, months)
+            ),
             months,
             discounted_total,
         )
@@ -770,7 +783,7 @@ class MiniAppSubscriptionPurchaseService:
         context: PurchaseOptionsContext,
         pricing: PurchasePricingResult,
     ) -> dict[str, Any]:
-        texts = get_texts(getattr(context.user, 'language', None))
+        texts = get_texts(str(getattr(context.user, 'language', '') or ''))
         details = pricing.details
 
         total_discount = pricing.base_original_total - pricing.final_total
@@ -991,14 +1004,14 @@ class MiniAppSubscriptionPurchaseService:
         pricing: PurchasePricingResult,
     ) -> dict[str, Any]:
         user = context.user
-        texts = get_texts(getattr(user, 'language', None))
+        texts = get_texts(str(getattr(user, 'language', '') or ''))
 
         # Block only if pricing is genuinely invalid (no base price configured).
         # final_total == 0 with base_original_total > 0 means a valid 100% discount.
         if pricing.final_total <= 0 and pricing.base_original_total <= 0:
             raise PurchaseValidationError('Invalid total amount', code='calculation_error')
 
-        if pricing.final_total > 0 and user.balance_kopeks < pricing.final_total:
+        if pricing.final_total > 0 and int(getattr(user, 'balance_kopeks', 0) or 0) < pricing.final_total:
             raise PurchaseBalanceError(
                 texts.t(
                     'MINIAPP_PURCHASE_STATUS_INSUFFICIENT',
@@ -1074,7 +1087,8 @@ class MiniAppSubscriptionPurchaseService:
         was_trial_conversion = False
         now = datetime.now(UTC)
 
-        if subscription:
+        if subscription is not None:
+            subscription = cast('Any', subscription)
             bonus_period = timedelta()
             if subscription.is_trial:
                 was_trial_conversion = True

@@ -1,9 +1,12 @@
+# pyright: reportArgumentType=false
+
 import os
 import sys
 import types
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -86,6 +89,7 @@ def test_encode_decode_renewal_payload_preserves_snapshot():
         per_month=9000,
         server_ids=[1, 2],
         details={'servers_price_per_month': 1000},
+        channel_discount=500,
     )
 
     descriptor = build_payment_descriptor(
@@ -105,6 +109,42 @@ def test_encode_decode_renewal_payload_preserves_snapshot():
     assert decoded.missing_amount_kopeks == 1000
     assert decoded.pricing_snapshot is not None
     assert decoded.pricing_snapshot.get('server_ids') == [1, 2]
+    restored = SubscriptionRenewalPricing.from_payload(decoded.pricing_snapshot)
+    assert restored.channel_discount == 500
+
+
+@pytest.mark.anyio('asyncio')
+async def test_channel_only_discount_does_not_consume_promo_offer(monkeypatch):
+    from app.services import subscription_renewal_service as renewal_module
+
+    pricing = RenewalPricing(
+        base_price=9_500,
+        servers_price=0,
+        traffic_price=0,
+        devices_price=0,
+        promo_group_discount=0,
+        promo_offer_discount=0,
+        final_total=9_500,
+        period_days=30,
+        is_tariff_mode=False,
+        channel_discount=500,
+    )
+    subtract = AsyncMock(return_value=True)
+    monkeypatch.setattr(renewal_module, 'subtract_user_balance', subtract)
+    db = MagicMock()
+    db.refresh = AsyncMock()
+    db.execute = AsyncMock(side_effect=RuntimeError('stop after charge'))
+
+    with pytest.raises(RuntimeError, match='stop after charge'):
+        await renewal_module.SubscriptionRenewalService().finalize(
+            db,
+            MagicMock(),
+            MagicMock(),
+            pricing,
+        )
+
+    assert subtract.await_args is not None
+    assert subtract.await_args.kwargs['consume_promo_offer'] is False
 
 
 @pytest.mark.anyio('asyncio')

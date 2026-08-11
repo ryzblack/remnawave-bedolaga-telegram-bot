@@ -8,6 +8,7 @@ import structlog
 
 from app.config import CLASSIC_PERIOD_PRICES, PERIOD_PRICES, settings
 from app.database.crud.server_squad import get_server_squads_by_uuids
+from app.services.channel_discount_service import channel_discount_service
 from app.utils.pricing_utils import calculate_months_from_days
 from app.utils.promo_offer import get_user_active_promo_discount_percent
 
@@ -15,7 +16,7 @@ from app.utils.promo_offer import get_user_active_promo_discount_percent
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from app.database.models import Subscription, Tariff, User
+    from app.database.models import PromoGroup, Subscription, Tariff, User
 
 
 logger = structlog.get_logger(__name__)
@@ -29,6 +30,8 @@ class TariffBreakdown:
     extra_devices: int
     group_discount_pct: dict[str, int]
     offer_discount_pct: int
+    channel_discount_pct: int = 0
+    total_discount_pct: int = 0
     months_in_period: int = 1
 
 
@@ -46,6 +49,8 @@ class ClassicBreakdown:
     # Per-category discount percents (period/servers/traffic/devices)
     group_discount_pct: dict[str, int]
     offer_discount_pct: int
+    channel_discount_pct: int = 0
+    total_discount_pct: int = 0
     # Original (pre-discount) prices — used by classic_pricing_to_purchase_details()
     base_price_original: int = 0
     traffic_price_per_month: int = 0
@@ -66,12 +71,13 @@ class RenewalPricing:
     final_total: int  # kopeks — amount to charge
     period_days: int
     is_tariff_mode: bool
+    channel_discount: int = 0  # kopeks deducted
     breakdown: dict[str, Any] = field(default_factory=dict)
 
     @property
     def original_total(self) -> int:
-        """Price before all discounts (group + offer)."""
-        return self.final_total + self.promo_group_discount + self.promo_offer_discount
+        """Price before all discounts (group + channel + offer)."""
+        return self.final_total + self.promo_group_discount + self.channel_discount + self.promo_offer_discount
 
 
 @dataclass(frozen=True)
@@ -113,6 +119,30 @@ class PricingEngine:
     def apply_additive_discounts(amount_kopeks: int, *percents: int) -> tuple[int, int]:
         total_percent = min(100, sum(max(0, min(100, percent)) for percent in percents))
         return PricingEngine.apply_discount(amount_kopeks, total_percent), total_percent
+
+    @classmethod
+    def _allocate_additive_discounts(
+        cls,
+        amount_kopeks: int,
+        group_percent: int,
+        channel_percent: int,
+        offer_percent: int,
+    ) -> tuple[int, int, int, int, int]:
+        after_group, _ = cls.apply_additive_discounts(amount_kopeks, group_percent)
+        after_channel, _ = cls.apply_additive_discounts(amount_kopeks, group_percent, channel_percent)
+        final, total_percent = cls.apply_additive_discounts(
+            amount_kopeks,
+            group_percent,
+            channel_percent,
+            offer_percent,
+        )
+        return (
+            final,
+            amount_kopeks - after_group,
+            after_group - after_channel,
+            after_channel - final,
+            total_percent,
+        )
 
     @staticmethod
     def apply_stacked_discounts(
@@ -515,8 +545,8 @@ class PricingEngine:
         """Calculate renewal price for a subscription.
 
         Routes to tariff mode (subscription has a tariff) or classic mode
-        (legacy env-based pricing).  Stacked discounts (promo-group then
-        promo-offer) are applied in both modes.
+        (legacy env-based pricing). Group, channel, and promo-offer discounts
+        are combined additively in both modes.
         """
         if not isinstance(period_days, int) or period_days <= 0:
             raise ValueError(f'Invalid period_days: {period_days}')
@@ -568,7 +598,7 @@ class PricingEngine:
         Per-category discounts:
         - 'period' → base tariff price
         - 'devices' → extra device cost
-        Promo-offer discount applied on the discounted subtotal.
+        Channel and promo-offer discounts apply to every original component.
         Device cost is monthly × months_in_period.
         """
         months = calculate_months_from_days(period_days)
@@ -578,7 +608,7 @@ class PricingEngine:
         if is_daily and period_days <= 1:
             base_price = int(getattr(tariff, 'daily_price_kopeks', 0) or 0)
         else:
-            period_prices: dict = tariff.period_prices or {}
+            period_prices: dict[str, int] = getattr(tariff, 'period_prices', None) or {}
             base_price = int(period_prices.get(str(period_days), 0) or 0)
             if base_price == 0 and hasattr(tariff, 'get_price_for_custom_days'):
                 if hasattr(tariff, 'can_purchase_custom_days') and tariff.can_purchase_custom_days():
@@ -616,24 +646,27 @@ class PricingEngine:
             devices_pct = promo_group.get_discount_percent('devices', period_days)
 
         offer_pct = get_user_active_promo_discount_percent(user) if user else 0
+        channel_pct = await channel_discount_service.resolve_percent(user) if user else 0
+        traffic_pct = (
+            self.get_addon_discount_percent(user, 'traffic', period_days, promo_group=promo_group)
+            if promo_group is not None
+            else 0
+        )
 
-        discounted_base = self.apply_discount(base_price, period_pct)
-        discounted_devices = self.apply_discount(devices_price, devices_pct)
+        discounted_base, base_group_disc, base_channel_disc, base_offer_disc, total_pct = (
+            self._allocate_additive_discounts(base_price, period_pct, channel_pct, offer_pct)
+        )
+        discounted_devices, devices_group_disc, devices_channel_disc, devices_offer_disc, _ = (
+            self._allocate_additive_discounts(devices_price, devices_pct, channel_pct, offer_pct)
+        )
+        discounted_traffic, traffic_group_disc, traffic_channel_disc, traffic_offer_disc, _ = (
+            self._allocate_additive_discounts(traffic_price, traffic_pct, channel_pct, offer_pct)
+        )
 
-        # Traffic uses addon discount — but only if promo_group passed the tariff availability check
-        discounted_traffic = traffic_price
-        if traffic_price > 0 and user and promo_group is not None:
-            discounted_traffic, _, _ = self.calculate_traffic_discount(traffic_price, user)
-
-        base_group_disc = base_price - discounted_base
-        devices_group_disc = devices_price - discounted_devices
-        traffic_group_disc = traffic_price - discounted_traffic
         total_group_discount = base_group_disc + devices_group_disc + traffic_group_disc
-
-        subtotal = discounted_base + discounted_devices + discounted_traffic
-        after_offer = self.apply_discount(subtotal, offer_pct)
-        offer_discount = subtotal - after_offer
-        final_total = after_offer
+        channel_discount = base_channel_disc + devices_channel_disc + traffic_channel_disc
+        offer_discount = base_offer_disc + devices_offer_disc + traffic_offer_disc
+        final_total = discounted_base + discounted_devices + discounted_traffic
 
         breakdown = dataclasses.asdict(
             TariffBreakdown(
@@ -641,6 +674,8 @@ class PricingEngine:
                 extra_devices=extra_devices,
                 group_discount_pct={'period': period_pct, 'devices': devices_pct},
                 offer_discount_pct=offer_pct,
+                channel_discount_pct=channel_pct,
+                total_discount_pct=total_pct,
                 months_in_period=months,
             )
         )
@@ -649,7 +684,6 @@ class PricingEngine:
             logger.warning(
                 'Negative final_total in tariff mode, clamping to 0',
                 final_total=final_total,
-                subtotal=subtotal,
                 period_pct=period_pct,
                 devices_pct=devices_pct,
                 offer_pct=offer_pct,
@@ -665,6 +699,7 @@ class PricingEngine:
             final_total=max(0, final_total),
             period_days=period_days,
             is_tariff_mode=True,
+            channel_discount=channel_discount,
             breakdown=breakdown,
         )
 
@@ -714,7 +749,7 @@ class PricingEngine:
         Per-category discounts (period, servers, traffic, devices) are
         applied separately to each component. Servers, traffic, and
         devices are monthly prices multiplied by months_in_period.
-        Promo-offer discount is applied on the subtotal.
+        Channel and promo-offer discounts apply to every original component.
         """
         months = calculate_months_from_days(period_days)
 
@@ -742,9 +777,7 @@ class PricingEngine:
             devices_pct = promo_group.get_discount_percent('devices', period_days)
 
         offer_pct = get_user_active_promo_discount_percent(user) if user else 0
-
-        # --- Base price with period discount ---
-        base_price = self.apply_discount(base_price_original, period_pct)
+        channel_pct = await channel_discount_service.resolve_percent(user) if user else 0
 
         # --- Servers (monthly × months, with servers discount) ---
         promo_group_id = getattr(user, 'promo_group_id', None) if user else None
@@ -753,41 +786,45 @@ class PricingEngine:
             db,
             promo_group_id=promo_group_id,
         )
-        discounted_servers_per_month = self.apply_discount(servers_price_per_month, servers_pct)
-        servers_price = discounted_servers_per_month * months
+        servers_price_original = servers_price_per_month * months
 
         # --- Traffic (monthly × months, with traffic discount) ---
         if settings.is_traffic_fixed():
             traffic_limit_gb = settings.get_fixed_traffic_limit()
             purchased_traffic_gb = 0
         traffic_price_per_month = self._calculate_traffic_price(traffic_limit_gb, purchased_traffic_gb)
-        discounted_traffic_per_month = self.apply_discount(traffic_price_per_month, traffic_pct)
-        traffic_price = discounted_traffic_per_month * months
+        traffic_price_original = traffic_price_per_month * months
 
         # --- Devices (monthly × months, with devices discount) ---
         default_device_limit = settings.DEFAULT_DEVICE_LIMIT
         device_price_per_unit = settings.PRICE_PER_DEVICE
         extra_devices = max(0, (device_limit or 0) - default_device_limit)
         devices_price_per_month = extra_devices * device_price_per_unit
-        discounted_devices_per_month = self.apply_discount(devices_price_per_month, devices_pct)
-        devices_price = discounted_devices_per_month * months
+        devices_price_original = devices_price_per_month * months
 
-        # --- Subtotal (category discounts already applied) ---
-        subtotal = base_price + servers_price + traffic_price + devices_price
+        base_price, base_group_discount, base_channel_discount, base_offer_discount, total_pct = (
+            self._allocate_additive_discounts(base_price_original, period_pct, channel_pct, offer_pct)
+        )
+        servers_price, servers_group_discount, servers_channel_discount, servers_offer_discount, _ = (
+            self._allocate_additive_discounts(servers_price_original, servers_pct, channel_pct, offer_pct)
+        )
+        traffic_price, traffic_group_discount, traffic_channel_discount, traffic_offer_discount, _ = (
+            self._allocate_additive_discounts(traffic_price_original, traffic_pct, channel_pct, offer_pct)
+        )
+        devices_price, devices_group_discount, devices_channel_discount, devices_offer_discount, _ = (
+            self._allocate_additive_discounts(devices_price_original, devices_pct, channel_pct, offer_pct)
+        )
 
-        # --- Promo offer discount on entire subtotal ---
-        after_offer = self.apply_discount(subtotal, offer_pct)
-        promo_offer_discount = subtotal - after_offer
-        final_total = after_offer
-
-        # Total group discount = sum of per-category discounts
-        base_group_discount = base_price_original - base_price
-        servers_group_discount = (servers_price_per_month - discounted_servers_per_month) * months
-        traffic_group_discount = (traffic_price_per_month - discounted_traffic_per_month) * months
-        devices_group_discount = (devices_price_per_month - discounted_devices_per_month) * months
         total_group_discount = (
             base_group_discount + servers_group_discount + traffic_group_discount + devices_group_discount
         )
+        channel_discount = (
+            base_channel_discount + servers_channel_discount + traffic_channel_discount + devices_channel_discount
+        )
+        promo_offer_discount = (
+            base_offer_discount + servers_offer_discount + traffic_offer_discount + devices_offer_discount
+        )
+        final_total = base_price + servers_price + traffic_price + devices_price
 
         valid_servers = [d for d in server_details if d.get('id') is not None]
         breakdown = dataclasses.asdict(
@@ -795,7 +832,13 @@ class PricingEngine:
                 months_in_period=months,
                 servers=server_details,
                 servers_individual_prices=[
-                    self.apply_discount(d['price'], servers_pct) * months for d in valid_servers
+                    self._allocate_additive_discounts(
+                        d['price'] * months,
+                        servers_pct,
+                        channel_pct,
+                        offer_pct,
+                    )[0]
+                    for d in valid_servers
                 ],
                 server_ids=[d['id'] for d in valid_servers],
                 base_traffic_gb=max(0, traffic_limit_gb - purchased_traffic_gb),
@@ -808,6 +851,8 @@ class PricingEngine:
                     'devices': devices_pct,
                 },
                 offer_discount_pct=offer_pct,
+                channel_discount_pct=channel_pct,
+                total_discount_pct=total_pct,
                 base_price_original=base_price_original,
                 traffic_price_per_month=traffic_price_per_month,
                 servers_price_per_month=servers_price_per_month,
@@ -819,7 +864,6 @@ class PricingEngine:
             logger.warning(
                 'Negative final_total in classic mode, clamping to 0',
                 final_total=final_total,
-                subtotal=subtotal,
                 offer_pct=offer_pct,
             )
 
@@ -833,6 +877,7 @@ class PricingEngine:
             final_total=max(0, final_total),
             period_days=period_days,
             is_tariff_mode=False,
+            channel_discount=channel_discount,
             breakdown=breakdown,
         )
 

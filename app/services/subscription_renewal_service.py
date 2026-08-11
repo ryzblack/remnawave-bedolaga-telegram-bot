@@ -60,6 +60,7 @@ class SubscriptionRenewalPricing:
     per_month: int
     server_ids: list[int]
     details: dict[str, Any]
+    channel_discount: int = 0
 
     def to_payload(self) -> dict[str, Any]:
         return {
@@ -75,6 +76,7 @@ class SubscriptionRenewalPricing:
             'per_month': self.per_month,
             'server_ids': list(self.server_ids),
             'details': dict(self.details),
+            'channel_discount': self.channel_discount,
         }
 
     @classmethod
@@ -95,11 +97,13 @@ class SubscriptionRenewalPricing:
         if not months and period_days > 0:
             months = max(1, round(period_days / 30))
 
+        channel_discount = int(payload.get('channel_discount', 0) or 0)
+
         # base_original_total: legacy has it, RenewalPricing needs reconstruction
         base_original_total = int(payload.get('base_original_total', 0) or 0)
-        if not base_original_total and final_total > 0:
+        if not base_original_total:
             promo_group_discount = int(payload.get('promo_group_discount', 0) or 0)
-            base_original_total = final_total + promo_group_discount + promo_discount_value
+            base_original_total = final_total + promo_group_discount + channel_discount + promo_discount_value
 
         # discounted_total: legacy has it, RenewalPricing = final + offer discount
         discounted_total = int(payload.get('discounted_total', 0) or 0)
@@ -140,6 +144,7 @@ class SubscriptionRenewalPricing:
             per_month=per_month,
             server_ids=server_ids,
             details=details,
+            channel_discount=channel_discount,
         )
 
 
@@ -297,11 +302,18 @@ def parse_payment_metadata(
     if metadata.get('payment_purpose') != _PAYLOAD_PREFIX:
         return None
 
+    subscription_id_raw = metadata.get('subscription_id')
+    period_days_raw = metadata.get('period_days')
+    total_amount_raw = metadata.get('total_amount_kopeks')
+    missing_amount_raw = metadata.get('missing_amount_kopeks')
+    if subscription_id_raw is None or period_days_raw is None or total_amount_raw is None or missing_amount_raw is None:
+        return None
+
     try:
-        subscription_id = int(metadata.get('subscription_id'))
-        period_days = int(metadata.get('period_days'))
-        total_amount = int(metadata.get('total_amount_kopeks'))
-        missing_amount = int(metadata.get('missing_amount_kopeks'))
+        subscription_id = int(subscription_id_raw)
+        period_days = int(period_days_raw)
+        total_amount = int(total_amount_raw)
+        missing_amount = int(missing_amount_raw)
     except (TypeError, ValueError):
         return None
 
@@ -454,9 +466,9 @@ class SubscriptionRenewalService:
 
                     # Restore consumed promo offer fields
                     if consume_promo_offer and saved_promo_percent > 0:
-                        user.promo_offer_discount_percent = saved_promo_percent
-                        user.promo_offer_discount_source = saved_promo_source
-                        user.promo_offer_discount_expires_at = saved_promo_expires
+                        setattr(user, 'promo_offer_discount_percent', saved_promo_percent)  # noqa: B010
+                        setattr(user, 'promo_offer_discount_source', saved_promo_source)  # noqa: B010
+                        setattr(user, 'promo_offer_discount_expires_at', saved_promo_expires)  # noqa: B010
                         await db.commit()
                         logger.info(
                             'Restored promo offer after failed extension',
@@ -590,7 +602,7 @@ class SubscriptionRenewalService:
         await db.refresh(user)
         await db.refresh(subscription_after)
 
-        if transaction and old_end_date and subscription_after.end_date:
+        if transaction is not None and old_end_date is not None and subscription_after.end_date is not None:
             await with_admin_notification_service(
                 lambda service: service.send_subscription_extension_notification(
                     db,

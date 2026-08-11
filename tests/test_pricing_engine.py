@@ -1,4 +1,7 @@
+# pyright: reportArgumentType=false, reportAttributeAccessIssue=false
+
 import itertools
+from typing import cast
 
 import pytest
 from hypothesis import given, strategies as st
@@ -20,7 +23,7 @@ def test_renewal_pricing_is_frozen():
     )
     assert p.final_total == 34000
     with pytest.raises(AttributeError):
-        p.final_total = 0
+        setattr(p, 'final_total', 0)  # noqa: B010
 
 
 class TestApplyDiscount:
@@ -123,7 +126,7 @@ class TestPeriodDaysValidation:
         subscription.tariff_id = None
         subscription.tariff = None
         with pytest.raises(ValueError, match='Invalid period_days'):
-            await engine.calculate_renewal_price(db, subscription, 30.0)
+            await engine.calculate_renewal_price(db, subscription, cast('int', 30.0))
 
 
 _server_id_seq = itertools.count(1)
@@ -378,11 +381,98 @@ class TestCalculateRenewalPriceTariffMode:
         ):
             ms.PRICE_PER_DEVICE = 5000
             result = await engine.calculate_renewal_price(db, subscription, 30, user=user)
-        assert result.base_price == 18000  # 20000 discounted by 10%
+        assert result.base_price == 17000  # additive group 10% + offer 5%
         assert result.promo_group_discount == 2000
-        # After group: 18000, then 5% off 18000 = 900
-        assert result.promo_offer_discount == 900
-        assert result.final_total == 17100
+        assert result.promo_offer_discount == 1000
+        assert result.final_total == 17000
+
+    @pytest.mark.asyncio
+    async def test_tariff_channel_and_offer_discounts_are_additive(self):
+        engine = PricingEngine()
+        tariff = MagicMock(
+            id=1,
+            period_prices={'30': 10_000},
+            device_limit=1,
+            device_price_kopeks=0,
+            is_daily=False,
+        )
+        tariff.is_available_for_promo_group.return_value = True
+        user = MagicMock(telegram_id=123)
+        user.get_primary_promo_group.return_value = None
+        user.promo_group = None
+
+        with (
+            patch('app.services.pricing_engine.get_user_active_promo_discount_percent', return_value=20),
+            patch(
+                'app.services.pricing_engine.channel_discount_service.resolve_percent',
+                AsyncMock(return_value=5),
+            ),
+        ):
+            result = await engine.calculate_tariff_purchase_price(tariff, 30, user=user)
+
+        assert result.breakdown['channel_discount_pct'] == 5
+        assert result.breakdown['total_discount_pct'] == 25
+        assert result.final_total == PricingEngine.apply_discount(result.original_total, 25)
+        assert result.channel_discount > 0
+
+    @pytest.mark.asyncio
+    async def test_tariff_channel_discount_zero_for_non_member(self):
+        engine = PricingEngine()
+        tariff = MagicMock(id=1, period_prices={'30': 10_000}, device_limit=1, device_price_kopeks=0)
+        user = MagicMock(telegram_id=123)
+        user.get_primary_promo_group.return_value = None
+        user.promo_group = None
+
+        with (
+            patch('app.services.pricing_engine.get_user_active_promo_discount_percent', return_value=20),
+            patch(
+                'app.services.pricing_engine.channel_discount_service.resolve_percent',
+                AsyncMock(return_value=0),
+            ),
+        ):
+            result = await engine.calculate_tariff_purchase_price(tariff, 30, user=user)
+
+        assert result.breakdown['channel_discount_pct'] == 0
+        assert result.breakdown['total_discount_pct'] == 20
+        assert result.channel_discount == 0
+        assert result.final_total == 8_000
+
+    @pytest.mark.asyncio
+    async def test_tariff_additive_discount_total_clamps_to_free(self):
+        engine = PricingEngine()
+        tariff = MagicMock(id=1, period_prices={'30': 10_000}, device_limit=1, device_price_kopeks=0)
+        promo_group = MagicMock(id=1)
+        promo_group.get_discount_percent.return_value = 60
+        tariff.is_available_for_promo_group.return_value = True
+        user = MagicMock(telegram_id=123)
+        user.get_primary_promo_group.return_value = promo_group
+
+        with (
+            patch('app.services.pricing_engine.get_user_active_promo_discount_percent', return_value=20),
+            patch(
+                'app.services.pricing_engine.channel_discount_service.resolve_percent',
+                AsyncMock(return_value=50),
+            ),
+        ):
+            result = await engine.calculate_tariff_purchase_price(tariff, 30, user=user)
+
+        assert result.breakdown['total_discount_pct'] == 100
+        assert result.final_total == 0
+        assert result.original_total == 10_000
+
+    @pytest.mark.asyncio
+    async def test_tariff_user_none_gets_no_channel_discount(self):
+        engine = PricingEngine()
+        tariff = MagicMock(id=1, period_prices={'30': 10_000}, device_limit=1, device_price_kopeks=0)
+        resolve_channel = AsyncMock(return_value=5)
+
+        with patch('app.services.pricing_engine.channel_discount_service.resolve_percent', resolve_channel):
+            result = await engine.calculate_tariff_purchase_price(tariff, 30, user=None)
+
+        resolve_channel.assert_not_awaited()
+        assert result.breakdown['channel_discount_pct'] == 0
+        assert result.channel_discount == 0
+        assert result.final_total == 10_000
 
     @pytest.mark.asyncio
     async def test_tariff_missing_period_returns_zero_base(self):
@@ -527,9 +617,45 @@ class TestCalculateRenewalPriceClassicMode:
             ms.DEFAULT_DEVICE_LIMIT = 2
             ms.is_traffic_fixed.return_value = False
             result = await engine.calculate_renewal_price(db, subscription, 30, user=user)
-        assert result.final_total == 7200
+        assert result.final_total == 7000
         assert result.promo_group_discount == 2000
-        assert result.promo_offer_discount == 800
+        assert result.promo_offer_discount == 1000
+
+    @pytest.mark.asyncio
+    async def test_classic_channel_and_offer_discounts_are_additive(self):
+        engine = PricingEngine()
+        db = AsyncMock()
+        user = MagicMock(telegram_id=123, promo_group_id=None)
+        user.get_primary_promo_group.return_value = None
+        user.promo_group = None
+
+        with (
+            patch('app.services.pricing_engine.get_user_active_promo_discount_percent', return_value=20),
+            patch(
+                'app.services.pricing_engine.channel_discount_service.resolve_percent',
+                AsyncMock(return_value=5),
+            ),
+            patch('app.services.pricing_engine.settings') as mocked_settings,
+            patch('app.services.pricing_engine.CLASSIC_PERIOD_PRICES', {30: 10_000}),
+            patch('app.services.pricing_engine.PERIOD_PRICES', {}),
+        ):
+            mocked_settings.get_traffic_price.return_value = 0
+            mocked_settings.PRICE_PER_DEVICE = 0
+            mocked_settings.DEFAULT_DEVICE_LIMIT = 1
+            mocked_settings.is_traffic_fixed.return_value = False
+            result = await engine.calculate_classic_new_subscription_price(
+                db,
+                30,
+                [],
+                0,
+                1,
+                user=user,
+            )
+
+        assert result.breakdown['channel_discount_pct'] == 5
+        assert result.breakdown['total_discount_pct'] == 25
+        assert result.final_total == PricingEngine.apply_discount(result.original_total, 25)
+        assert result.channel_discount > 0
 
     @pytest.mark.asyncio
     async def test_classic_fallback_to_period_prices(self):
@@ -860,6 +986,7 @@ class TestFromPayloadRoundTrip:
             final_total=34200,
             period_days=30,
             is_tariff_mode=False,
+            channel_discount=300,
             breakdown={
                 'server_ids': [1, 2],
                 'servers_individual_prices': [5000, 3000],
@@ -872,6 +999,8 @@ class TestFromPayloadRoundTrip:
         assert restored.final_total == 34200
         assert restored.period_days == 30
         assert restored.promo_discount_value == 800  # mapped from promo_offer_discount
+        assert restored.channel_discount == 300
+        assert restored.base_original_total == 37_300
         assert restored.server_ids == [1, 2]
         assert restored.details.get('servers_individual_prices') == [5000, 3000]
         assert restored.months == 1
@@ -918,12 +1047,28 @@ class TestFromPayloadLegacyRoundTrip:
         assert restored.overall_discount_percent == original.overall_discount_percent
         assert restored.per_month == original.per_month
         assert restored.server_ids == original.server_ids
+        assert restored.channel_discount == 0
+
+    def test_old_renewal_payload_without_channel_discount_remains_readable(self):
+        from app.services.subscription_renewal_service import SubscriptionRenewalPricing
+
+        restored = SubscriptionRenewalPricing.from_payload(
+            {
+                'period_days': 30,
+                'final_total': 8_000,
+                'promo_group_discount': 1_000,
+                'promo_offer_discount': 1_000,
+            }
+        )
+
+        assert restored.channel_discount == 0
+        assert restored.base_original_total == 10_000
 
 
 class TestOriginalPriceIdentity:
     @pytest.mark.asyncio
     async def test_tariff_mode_identity(self):
-        """final_total + promo_group_discount + promo_offer_discount == undiscounted subtotal."""
+        """All attributed discounts plus final total equal undiscounted subtotal."""
         engine = PricingEngine()
         db = AsyncMock()
         tariff = MagicMock()
@@ -945,11 +1090,14 @@ class TestOriginalPriceIdentity:
             result = await engine.calculate_renewal_price(db, sub, 30, user=user)
 
         subtotal = 20000 + 2 * 3000  # 26000
-        assert result.final_total + result.promo_group_discount + result.promo_offer_discount == subtotal
+        assert (
+            result.final_total + result.promo_group_discount + result.channel_discount + result.promo_offer_discount
+            == subtotal
+        )
 
     @pytest.mark.asyncio
     async def test_classic_mode_identity(self):
-        """final_total + promo_group_discount + promo_offer_discount == undiscounted total in classic mode."""
+        """All attributed discounts plus final total equal undiscounted total in classic mode."""
         engine = PricingEngine()
         db = AsyncMock()
         sub = MagicMock()
@@ -985,7 +1133,9 @@ class TestOriginalPriceIdentity:
             result = await engine.calculate_renewal_price(db, sub, 30, user=user)
 
         # Reconstruct original undiscounted total
-        original = result.final_total + result.promo_group_discount + result.promo_offer_discount
+        original = (
+            result.final_total + result.promo_group_discount + result.channel_discount + result.promo_offer_discount
+        )
         # original should equal base_original + servers_original + traffic_original + devices_original
         expected_original = 10000 + 4000 + 3000 + 5000  # 22000
         assert original == expected_original
